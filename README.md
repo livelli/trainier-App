@@ -19,6 +19,7 @@ Hinter dem Fahrbildschirm kann eine gezeichnete Landschaft laufen (Einstellung �
 1. MyWhoosh, Zwift und OnelapFit auf allen Geräten schließen.
 2. Die App in Chrome am Laptop öffnen, Trainer und Brustgurt (und Kadenzsensor) verbinden.
 3. Workout wählen, „Start“ drücken. Tastatur: Leertaste = Start/Pause/Weiter, Pfeil hoch/runter = ±10 W, Bild runter = −10 %, Esc zweimal = beenden.
+4. Nach einer Pause muss man nicht „Weiter“ drücken: Kurz aufhören zu treten, dann wieder antreten. Nach 3 Sekunden Treten (ab 40 U/min, ohne Kadenzsensor ab 40 W) läuft das Workout von selbst weiter. Ausschalten mit dem Knopf „Auto-Weiter“.
 
 ## Entwicklung
 

@@ -4,6 +4,7 @@ import { ErgController } from './erg.js';
 import { parseZwo, totalDuration, formatTime, cadenceTarget, formatCadence, segmentFeel, segmentEffort, previewFor } from './workout.js';
 import { Sound, soundCue, SOUND_LABELS } from './sound.js';
 import { WorkoutPlayer } from './player.js';
+import { AutoResume } from './autoresume.js';
 import { powerZone } from './zones.js';
 import { normalizeEntry, planDate, sortByPlan, defaultBriefing, parseIsoDate } from './plan.js';
 import { Recording } from './recorder.js';
@@ -674,6 +675,57 @@ $('#r-sound').addEventListener('click', () => {
 });
 renderSoundButton();
 
+// ---------- Automatisch weiter nach Pause ----------
+
+const AUTO_KEY = 'trainerApp.autoResume';
+let autoResumeOn = true;
+try { autoResumeOn = localStorage.getItem(AUTO_KEY) !== 'aus'; } catch { /* Voreinstellung: an */ }
+const autoResume = new AutoResume();
+let autoResumeWaitS = null;
+
+function renderAutoButton() {
+  const b = $('#r-auto');
+  b.textContent = autoResumeOn ? 'Auto-Weiter: an' : 'Auto-Weiter: aus';
+  b.setAttribute('aria-pressed', String(autoResumeOn));
+}
+
+$('#r-auto').addEventListener('click', () => {
+  autoResumeOn = !autoResumeOn;
+  try { localStorage.setItem(AUTO_KEY, autoResumeOn ? 'an' : 'aus'); } catch { /* egal */ }
+  autoResume.reset();
+  autoResumeWaitS = null;
+  renderAutoButton();
+  renderRide();
+});
+renderAutoButton();
+
+function ridePaused() {
+  if (!ride) return false;
+  if (ride.player) return ride.player.state === 'pause';
+  return ride.freeStartedAt === null && ride.freeElapsedMs > 0;
+}
+
+// Für Auto-Weiter strenger als STALE_MS: Ein alter Wert soll nicht als „wird getreten“ zählen.
+const AUTO_FRESH_MS = 2000;
+function freshValue(key, now) {
+  const m = latest[key];
+  return m.value === null || now - m.at > AUTO_FRESH_MS ? null : m.value;
+}
+
+// Läuft alle 250 ms: Wird in der Pause wieder ein paar Sekunden getreten, geht es von selbst weiter.
+function checkAutoResume() {
+  autoResumeWaitS = null;
+  if (!autoResumeOn || !ridePaused()) return;
+  const now = Date.now();
+  const cad = devices.cad.connected ? freshValue('cad', now) : null;
+  const r = autoResume.update(now, { cad, power: freshValue('power', now) });
+  autoResumeWaitS = r.waitS;
+  if (r.resume) {
+    log('Workout', 'Automatisch weiter (es wird wieder getreten)');
+    startOrPause();
+  }
+}
+
 // Ansage beim Wechsel, z. B. „Intervall 2 von 5. 213 Watt. Kadenz 90 bis 100.“
 function announce(st) {
   const s = st.segment;
@@ -840,6 +892,7 @@ function finishRide() {
 }
 
 setInterval(() => {
+  checkAutoResume();
   tickRide();
   recordTick();
   playCues();
@@ -943,7 +996,11 @@ function renderRide() {
   else if (ride.saveWarn && state === 'läuft') setAlert('Zwischenspeichern klappt gerade nicht. Die Fahrt wird eventuell nicht gespeichert.');
   else if (state === 'läuft' && target !== null && !control.ready) setAlert('Trainer nicht verbunden: Das Watt-Ziel wird gerade nicht an den Trainer geschickt.');
   else if (state === 'läuft' && target !== null && control.ready && !ergSupported) setAlert('Dieser Trainer meldet keinen ERG-Modus.');
-  else setAlert('');
+  else if (ridePaused() && autoResumeOn) {
+    setAlert(autoResumeWaitS
+      ? `Weiter in ${autoResumeWaitS} s …`
+      : (autoResume.armed ? 'Pause. Einfach wieder treten, nach 3 Sekunden geht es weiter.' : 'Pause. Kurz aufhören zu treten, dann geht es beim Antreten von selbst weiter.'), 'info');
+  } else setAlert('');
 }
 
 // ---------- Aufzeichnung ----------
@@ -1426,6 +1483,7 @@ async function startOrPause() {
       announce(p.status(now));
     } else if (p.state === 'läuft') {
       p.pause(now);
+      autoResume.reset();
       if (erg.on && !erg.paused) await erg.togglePause();
     } else if (p.state === 'pause') {
       p.resume(now);
@@ -1441,6 +1499,7 @@ async function startOrPause() {
   } else {
     ride.freeElapsedMs += now - ride.freeStartedAt;
     ride.freeStartedAt = null;
+    autoResume.reset();
     if (erg.on && !erg.paused) await erg.togglePause();
   }
   renderRide();
