@@ -5,6 +5,7 @@ import { parseZwo, totalDuration, formatTime, cadenceTarget, formatCadence, segm
 import { Sound, soundCue, SOUND_LABELS } from './sound.js';
 import { WorkoutPlayer } from './player.js';
 import { AutoResume } from './autoresume.js';
+import { RollingAverage } from './smooth.js';
 import { powerZone } from './zones.js';
 import { normalizeEntry, planDate, sortByPlan, defaultBriefing, parseIsoDate } from './plan.js';
 import { Recording } from './recorder.js';
@@ -88,10 +89,16 @@ const latest = {
   speed: { value: null, at: 0 },
   trainerCad: { value: null, at: 0 },
   trainerPower: { value: null, at: 0 },
+  powerShown: { value: null, at: 0 },
 };
 
+// Watt-Anzeige über 3 s geglättet, die Aufzeichnung bekommt weiter die echten Werte.
+const powerAvg = new RollingAverage(3000);
+
 function setMetric(key, value) {
-  latest[key] = { value, at: Date.now() };
+  const at = Date.now();
+  latest[key] = { value, at };
+  if (key === 'power') powerAvg.add(value, at);
 }
 
 const cadenceCalc = new CadenceCalculator();
@@ -127,13 +134,18 @@ setInterval(() => {
   const tp = latest.trainerPower;
   if (!pmPowerActive(now) && latest.power.at <= pmPowerAt && tp.value !== null && now - tp.at <= STALE_MS) {
     latest.power = { ...tp };
+    powerAvg.reset();
+    powerAvg.add(tp.value, now);
   }
-  show('power', '#m-power');
+  // Angezeigte Watt: Mittel der letzten 3 s, solange frische Werte da sind.
+  const avgW = now - latest.power.at > STALE_MS ? null : powerAvg.average(now);
+  latest.powerShown = { value: avgW, at: now };
+  show('powerShown', '#m-power');
   show('hr', '#m-hr');
   show('cad', '#m-cad');
   show('speed', '#m-speed', (v) => `${v.toFixed(1)} km/h`);
   if (ride) {
-    show('power', '#r-power');
+    show('powerShown', '#r-power');
     show('hr', '#r-hr');
     show('cad', '#r-cad');
     // Kadenz-Kachel markieren, wenn die Trittfrequenz deutlich außerhalb des Ziels liegt.
