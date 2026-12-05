@@ -1,6 +1,6 @@
 # Trainer-App
 
-Eigene Trainings-Web-App für den Van Rysel D100 (Bluetooth FTMS), einen Bluetooth-Brustgurt und einen Bluetooth-Kadenzsensor. Läuft in Google Chrome oder Microsoft Edge am Laptop, ohne Installation.
+Eigene Trainings-Web-App für den Van Rysel D100 (Bluetooth FTMS), einen Bluetooth-Brustgurt, einen Bluetooth-Kadenzsensor und optional einen Bluetooth-Powermeter (z. B. Quarq). Läuft in Google Chrome oder Microsoft Edge am Laptop, ohne Installation.
 
 ## Stand
 
@@ -13,6 +13,10 @@ Workouts liegen als Zwift-Dateien (`.zwo`) im Ordner `workouts/` und stehen in `
 ## Fahrwelt
 
 Hinter dem Fahrbildschirm kann eine gezeichnete Landschaft laufen (Einstellung „Fahrwelt“ im Startbildschirm, während der Fahrt Taste W oder Knopf „Welt aus/an“). Die Geschwindigkeit in der Welt wird aus Leistung, Gewicht (Fahrer + Rad) und Steigung berechnet; im Workout bleibt ERG führend, die Steigung ändert nicht den Widerstand. Drei erfundene Strecken liegen in `js/world/route.js`. Eigene Strecken als GPX-Datei werden nur im Browser gespeichert und gehören nicht ins Repository (sie verraten oft den Wohnort). Mit Fahrwelt wird die virtuelle Geschwindigkeit aufgezeichnet; Fahrten bleiben Indoor-Fahrten ohne GPS-Punkte.
+
+## Powermeter
+
+Ein Powermeter mit Bluetooth (Cycling Power Service, z. B. SRAM/Quarq) lässt sich als eigenes Gerät verbinden. Vorher die Kurbel drehen, damit er aufwacht, und darauf achten, dass er nicht gerade per Bluetooth mit einem Radcomputer verbunden ist. Ist er verbunden, kommen Watt-Anzeige und Aufzeichnung vom Powermeter und die Kadenz von ihm, falls kein eigener Kadenzsensor verbunden ist. Den ERG-Modus regelt der Trainer weiter mit seiner eigenen Messung, deshalb können Ziel und angezeigte Watt leicht abweichen. Sendet der Powermeter länger als 3 s nichts, gelten wieder die Watt vom Trainer.
 
 ## Fahren
 

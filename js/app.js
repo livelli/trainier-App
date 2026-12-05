@@ -17,7 +17,7 @@ import { BUILTIN_ROUTES, builtinRoute, gpxSource, routeFromSource } from './worl
 import { DEFAULT_RIDER_KG, DEFAULT_BIKE_KG } from './world/physics.js';
 import {
   parseIndoorBikeData, parseMachineFeature, parsePowerRange,
-  parseHeartRate, parseCscMeasurement, CadenceCalculator, toHex,
+  parseHeartRate, parseCscMeasurement, parseCyclingPower, CadenceCalculator, toHex,
 } from './parsers.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -87,6 +87,7 @@ const latest = {
   cad: { value: null, at: 0 },
   speed: { value: null, at: 0 },
   trainerCad: { value: null, at: 0 },
+  trainerPower: { value: null, at: 0 },
 };
 
 function setMetric(key, value) {
@@ -94,6 +95,21 @@ function setMetric(key, value) {
 }
 
 const cadenceCalc = new CadenceCalculator();
+const pmCadenceCalc = new CadenceCalculator();
+const PM_FRESH_MS = 3000;
+let pmPowerAt = 0;
+
+// Kadenz kommt vom Kadenzsensor, wenn er verbunden ist, sonst vom Powermeter.
+function cadenceSource() {
+  if (devices.cad.connected) return cadenceCalc;
+  if (devices.pm.connected) return pmCadenceCalc;
+  return null;
+}
+
+// Liefert der Powermeter gerade Watt, gelten seine statt der Watt vom Trainer.
+function pmPowerActive(now = Date.now()) {
+  return devices.pm.connected && now - pmPowerAt <= PM_FRESH_MS;
+}
 
 setInterval(() => {
   const now = Date.now();
@@ -103,8 +119,14 @@ setInterval(() => {
   };
   // Kadenz fällt auf 0, wenn der Sensor keine neuen Umdrehungen meldet.
   // Manche Sensoren senden im Stillstand nichts mehr, daher bleibt die 0 sichtbar, solange er verbunden ist.
-  if (latest.cad.value !== null && devices.cad.connected) {
-    latest.cad = { value: cadenceCalc.current(now), at: now };
+  const calc = cadenceSource();
+  if (latest.cad.value !== null && calc) {
+    latest.cad = { value: calc.current(now), at: now };
+  }
+  // Schweigt der Powermeter, sofort wieder die Watt vom Trainer zeigen.
+  const tp = latest.trainerPower;
+  if (!pmPowerActive(now) && latest.power.at <= pmPowerAt && tp.value !== null && now - tp.at <= STALE_MS) {
+    latest.power = { ...tp };
   }
   show('power', '#m-power');
   show('hr', '#m-hr');
@@ -717,7 +739,7 @@ function checkAutoResume() {
   autoResumeWaitS = null;
   if (!autoResumeOn || !ridePaused()) return;
   const now = Date.now();
-  const cad = devices.cad.connected ? freshValue('cad', now) : null;
+  const cad = cadenceSource() ? freshValue('cad', now) : null;
   const r = autoResume.update(now, { cad, power: freshValue('power', now) });
   autoResumeWaitS = r.waitS;
   if (r.resume) {
@@ -911,11 +933,15 @@ function renderRide() {
   const now = Date.now();
   const screen = $('#ride-screen');
 
-  for (const [key, id] of [['trainer', '#dd-trainer'], ['hr', '#dd-hr'], ['cad', '#dd-cad']]) {
+  for (const [key, id] of [['trainer', '#dd-trainer'], ['hr', '#dd-hr'], ['cad', '#dd-cad'], ['pm', '#dd-pm']]) {
     const dev = devices[key];
-    $(id).classList.toggle('on', dev.connected);
-    $(id).classList.toggle('warn', !dev.connected && dev.retrying);
+    // Kadenz gilt als da, wenn sie vom Kadenzsensor oder vom Powermeter kommt.
+    const on = key === 'cad' ? cadenceSource() !== null && latest.cad.value !== null : dev.connected;
+    $(id).classList.toggle('on', on);
+    $(id).classList.toggle('warn', !on && dev.retrying);
   }
+  // Den Powermeter-Punkt nur zeigen, wenn einer gewählt wurde.
+  $('#dd-pm').hidden = !devices.pm.device;
 
   let target = null;
   let segLabel;
@@ -1671,7 +1697,10 @@ const devices = {
       await dev.subscribe(ftms, 0x2ad2, (dv) => {
         const d = parseIndoorBikeData(dv);
         log('Trainer', `Daten ${toHex(dv)} → ${JSON.stringify(d)}`);
-        if (d.power !== undefined) setMetric('power', d.power);
+        if (d.power !== undefined) {
+          setMetric('trainerPower', d.power);
+          if (!pmPowerActive()) setMetric('power', d.power);
+        }
         if (d.speedKmh !== undefined) setMetric('speed', d.speedKmh);
         if (d.cadence !== undefined) setMetric('trainerCad', d.cadence);
         // Bluetooth-Pakete kommen auch in verdeckten Tabs zuverlässig, Timer werden dort gedrosselt:
@@ -1739,6 +1768,37 @@ const devices = {
       });
     },
   }, { log, onStatus: statusHandler('#dev-cad', 'Kadenzsensor verbinden') }),
+
+  pm: new BleDevice({
+    label: 'Powermeter',
+    service: 0x1818, // Cycling Power Service, z. B. Quarq
+    optionalServices: [0x180a, 0x180f],
+    async setup(server, dev) {
+      const svc = await server.getPrimaryService(0x1818);
+      await logBattery(server, 'Powermeter');
+      const info = await readDeviceInfo(server);
+      if (info) log('Powermeter', `Geräteinfo: ${JSON.stringify(info)}`);
+      pmCadenceCalc.reset();
+      let noCrankWarned = false;
+      await dev.subscribe(svc, 0x2a63, (dv) => {
+        const d = parseCyclingPower(dv);
+        const now = Date.now();
+        log('Powermeter', `Daten ${toHex(dv)} → ${JSON.stringify(d)}`);
+        pmPowerAt = now;
+        setMetric('power', Math.max(0, d.power));
+        if (d.crankRevs !== undefined) {
+          const rpm = pmCadenceCalc.update(d.crankRevs, d.crankTime, now);
+          // Ein eigener Kadenzsensor hat Vorrang.
+          if (!devices.cad.connected) setMetric('cad', rpm);
+        } else if (!noCrankWarned) {
+          noCrankWarned = true;
+          log('Powermeter', 'Keine Kurbeldaten im Paket, Kadenz kommt nicht vom Powermeter.');
+        }
+        tickRide();
+        recordTick();
+      });
+    },
+  }, { log, onStatus: statusHandler('#dev-pm', 'Powermeter verbinden') }),
 };
 
 async function logBattery(server, label) {
