@@ -100,6 +100,27 @@ export function parseCscMeasurement(dv) {
   return out;
 }
 
+// Cycling Power Measurement (0x2A63), z. B. vom Quarq-Powermeter: Leistung und Kurbelzähler.
+// Die Felder kommen in fester Reihenfolge, nur die in den Flags gesetzten sind da.
+export function parseCyclingPower(dv) {
+  const flags = dv.getUint16(0, true);
+  const out = { power: dv.getInt16(2, true) };
+  let i = 4;
+  if (flags & 0x0001) {
+    // Pedal Power Balance in 0,5 %; Bit 1 sagt, ob es das linke Pedal ist.
+    out.balance = dv.getUint8(i) / 2;
+    i += 1;
+  }
+  if (flags & 0x0004) i += 2; // Accumulated Torque
+  if (flags & 0x0010) i += 6; // Wheel Revolution Data
+  if (flags & 0x0020) {
+    out.crankRevs = dv.getUint16(i, true);
+    out.crankTime = dv.getUint16(i + 2, true); // Einheit 1/1024 s
+    i += 4;
+  }
+  return out;
+}
+
 // Rechnet aus den Kurbelzählern eine Kadenz in U/min.
 // Zähler und Zeit laufen bei 65535 über, daher die Maskierung.
 export class CadenceCalculator {
