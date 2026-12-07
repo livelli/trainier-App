@@ -16,7 +16,7 @@ Hinter dem Fahrbildschirm kann eine gezeichnete Landschaft laufen (Einstellung �
 
 ## Powermeter
 
-Ein Powermeter mit Bluetooth (Cycling Power Service, z. B. SRAM/Quarq) lässt sich als eigenes Gerät verbinden. Vorher die Kurbel drehen, damit er aufwacht, und darauf achten, dass er nicht gerade per Bluetooth mit einem Radcomputer verbunden ist. Ist er verbunden, kommen Watt-Anzeige und Aufzeichnung vom Powermeter und die Kadenz von ihm, falls kein eigener Kadenzsensor verbunden ist. Den ERG-Modus regelt der Trainer weiter mit seiner eigenen Messung, deshalb können Ziel und angezeigte Watt leicht abweichen. Sendet der Powermeter länger als 3 s nichts, gelten wieder die Watt vom Trainer.
+Ein Powermeter mit Bluetooth (Cycling Power Service, z. B. SRAM/Quarq) lässt sich als eigenes Gerät verbinden. Vorher die Kurbel drehen, damit er aufwacht, und darauf achten, dass er nicht gerade per Bluetooth mit einem Radcomputer verbunden ist. Er liefert die Kadenz, falls kein eigener Kadenzsensor verbunden ist. Woher Watt-Anzeige und Aufzeichnung kommen, wählt man beim Powermeter: Trainer (Voreinstellung) oder Powermeter. Den ERG-Modus regelt der Trainer immer mit seiner eigenen Messung, deshalb passt die Trainer-Anzeige zum Ziel; der Powermeter zeigt oft ein paar Prozent weniger. Sendet der Powermeter länger als 3 s nichts, gelten wieder die Watt vom Trainer.
 
 ## Fahren
 

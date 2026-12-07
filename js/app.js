@@ -90,6 +90,7 @@ const latest = {
   trainerCad: { value: null, at: 0 },
   trainerPower: { value: null, at: 0 },
   powerShown: { value: null, at: 0 },
+  pmPower: { value: null, at: 0 },
 };
 
 // Watt-Anzeige über 3 s geglättet, die Aufzeichnung bekommt weiter die echten Werte.
@@ -105,6 +106,7 @@ const cadenceCalc = new CadenceCalculator();
 const pmCadenceCalc = new CadenceCalculator();
 const PM_FRESH_MS = 3000;
 let pmPowerAt = 0;
+let powerFromPm = false; // stammt latest.power gerade vom Powermeter?
 
 // Kadenz kommt vom Kadenzsensor, wenn er verbunden ist, sonst vom Powermeter.
 function cadenceSource() {
@@ -113,9 +115,15 @@ function cadenceSource() {
   return null;
 }
 
-// Liefert der Powermeter gerade Watt, gelten seine statt der Watt vom Trainer.
+// Woher die angezeigten und aufgezeichneten Watt kommen: 'trainer' (Voreinstellung) oder 'pm'.
+// ERG regelt immer mit der Messung des Trainers, deshalb passt die Trainer-Anzeige zum Ziel.
+const POWER_SOURCE_KEY = 'trainerApp.powerSource';
+let powerSource = 'trainer';
+try { if (localStorage.getItem(POWER_SOURCE_KEY) === 'pm') powerSource = 'pm'; } catch { /* Voreinstellung */ }
+
+// Liefert der Powermeter gerade Watt und ist er als Quelle gewählt, gelten seine Watt.
 function pmPowerActive(now = Date.now()) {
-  return devices.pm.connected && now - pmPowerAt <= PM_FRESH_MS;
+  return powerSource === 'pm' && devices.pm.connected && now - pmPowerAt <= PM_FRESH_MS;
 }
 
 setInterval(() => {
@@ -132,8 +140,9 @@ setInterval(() => {
   }
   // Schweigt der Powermeter, sofort wieder die Watt vom Trainer zeigen.
   const tp = latest.trainerPower;
-  if (!pmPowerActive(now) && latest.power.at <= pmPowerAt && tp.value !== null && now - tp.at <= STALE_MS) {
+  if (!pmPowerActive(now) && powerFromPm && tp.value !== null && now - tp.at <= STALE_MS) {
     latest.power = { ...tp };
+    powerFromPm = false;
     powerAvg.reset();
     powerAvg.add(tp.value, now);
   }
@@ -732,6 +741,21 @@ $('#r-auto').addEventListener('click', () => {
   renderRide();
 });
 renderAutoButton();
+
+// ---------- Watt-Quelle ----------
+
+const powerSourceSel = $('#power-source');
+powerSourceSel.value = powerSource;
+powerSourceSel.addEventListener('change', () => {
+  powerSource = powerSourceSel.value === 'pm' ? 'pm' : 'trainer';
+  try { localStorage.setItem(POWER_SOURCE_KEY, powerSource); } catch { /* egal */ }
+  log('Powermeter', `Watt-Anzeige jetzt vom ${powerSource === 'pm' ? 'Powermeter' : 'Trainer'}`);
+  // Sofort auf die neue Quelle wechseln, nicht 3 s alte Werte mitteln.
+  const src = powerSource === 'pm' ? latest.pmPower : latest.trainerPower;
+  powerAvg.reset();
+  if (src.value !== null) setMetric('power', src.value);
+  powerFromPm = powerSource === 'pm' && src.value !== null;
+});
 
 function ridePaused() {
   if (!ride) return false;
@@ -1711,7 +1735,10 @@ const devices = {
         log('Trainer', `Daten ${toHex(dv)} → ${JSON.stringify(d)}`);
         if (d.power !== undefined) {
           setMetric('trainerPower', d.power);
-          if (!pmPowerActive()) setMetric('power', d.power);
+          if (!pmPowerActive()) {
+            setMetric('power', d.power);
+            powerFromPm = false;
+          }
         }
         if (d.speedKmh !== undefined) setMetric('speed', d.speedKmh);
         if (d.cadence !== undefined) setMetric('trainerCad', d.cadence);
@@ -1797,7 +1824,11 @@ const devices = {
         const now = Date.now();
         log('Powermeter', `Daten ${toHex(dv)} → ${JSON.stringify(d)}`);
         pmPowerAt = now;
-        setMetric('power', Math.max(0, d.power));
+        setMetric('pmPower', Math.max(0, d.power));
+        if (powerSource === 'pm') {
+          setMetric('power', Math.max(0, d.power));
+          powerFromPm = true;
+        }
         if (d.crankRevs !== undefined) {
           const rpm = pmCadenceCalc.update(d.crankRevs, d.crankTime, now);
           // Ein eigener Kadenzsensor hat Vorrang.
