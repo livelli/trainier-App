@@ -46,7 +46,14 @@
       <p class="status">nicht verbunden</p>
       <button data-connect="pm">Powermeter verbinden</button>
       <button data-disconnect="pm" class="secondary" hidden>Trennen</button>
-      <p class="sub">Z. B. Quarq: vorher die Kurbel drehen, damit er aufwacht. Liefert Watt und Kadenz, der Trainer regelt ERG weiter selbst.</p>
+      <p class="sub">Z. B. Quarq: vorher die Kurbel drehen, damit er aufwacht. Liefert Kadenz und auf Wunsch Watt.</p>
+      <label class="option">Watt anzeigen und aufzeichnen vom
+        <select id="power-source">
+          <option value="trainer">Trainer (passt zum ERG-Ziel)</option>
+          <option value="pm">Powermeter</option>
+        </select>
+      </label>
+      <p class="sub">ERG regelt immer mit der Messung des Trainers. Der Powermeter zeigt oft ein paar Prozent weniger.</p>
     </div>
   </section>
 
