@@ -239,10 +239,15 @@ export function buildProps(scene, T, H, D, { shadows, tex }) {
   const vil = new Batch();
   const lit = new Batch();
   const taken = [];
+  const inHouse = ([hx, hz, , ry, w, d], x, z) => {
+    const c = Math.cos(ry);
+    const s = Math.sin(ry);
+    return Math.abs((x - hx) * c - (z - hz) * s) < w / 2 && Math.abs((x - hx) * s + (z - hz) * c) < d / 2;
+  };
   const tryHouse = (x, z, ry, w, d, fl) => {
     if (heightAt(H, x, z) < 3 || !free(x, z, Math.max(w, d) * 0.62)) return;
     if (taken.some((t) => Math.hypot(t[0] - x, t[1] - z) < (t[2] + Math.max(w, d)) * 0.56)) return;
-    taken.push([x, z, Math.max(w, d)]);
+    taken.push([x, z, Math.max(w, d), ry, w, d]);
     const m = new THREE.Matrix4().makeRotationY(ry).setPosition(x, Math.min(heightAt(H, x + 4, z), heightAt(H, x - 4, z), heightAt(H, x, z + 4), heightAt(H, x, z - 4), heightAt(H, x, z)) + 0.15, z);
     house(vil, m, r, w, d, fl, lit);
   };
@@ -335,10 +340,18 @@ export function buildProps(scene, T, H, D, { shadows, tex }) {
       if (i) rod(wim, last, V(x, y, 0).applyMatrix4(m), 0.012, '#e8e8e4', CYL6);
       last = V(x, y, 0).applyMatrix4(m);
     }
-    // Wo kein Haus steht, hält ein Mast die Kette
+    // Steht ein Haus dahinter, läuft die Schnur bis zur Wand; sonst hält ein Mast die Kette
     for (const s of [-1, 1]) {
       const a = V(s * 8.6, 0, 0).applyMatrix4(m);
-      if (taken.some((t) => Math.hypot(t[0] - a.x, t[1] - a.z) < t[2] * 0.5 + 1.5)) continue;
+      let wall = -1;
+      for (let o = 0; o < 4 && wall < 0; o += 0.1) {
+        const q = V(s * (8.6 + o), 0, 0).applyMatrix4(m);
+        if (taken.some((t) => inHouse(t, q.x, q.z))) wall = o;
+      }
+      if (wall >= 0) {
+        if (wall > 0) rod(wim, V(s * 8.6, 7.6, 0).applyMatrix4(m), V(s * (8.7 + wall), 7.6, 0).applyMatrix4(m), 0.012, '#e8e8e4', CYL6);
+        continue;
+      }
       const foot = Math.min(heightAt(H, a.x, a.z), a.y) - 0.5;
       rod(wim, V(a.x, foot, a.z), V(a.x, a.y + 7.75, a.z), 0.055, '#eceff1', CYL6);
     }
