@@ -285,9 +285,20 @@ function helmetGeo() {
   return g;
 }
 function glassesGeo() {
-  const g = new THREE.CylinderGeometry(0.081, 0.077, 0.042, 24, 1, true, -1.05, 2.1);
+  // Sportbrille aus einem Stück: Aussparung für die Nase, zu den Schläfen schmaler, mit Bügeln
+  const g = new THREE.CylinderGeometry(0.081, 0.076, 0.046, 40, 4, true, -1.22, 2.44);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const a = Math.abs(Math.atan2(p.getX(i), p.getZ(i)));
+    const t = p.getY(i) / 0.046 + 0.5; // 0 unten, 1 oben
+    const low = -0.023 + 0.017 * Math.exp(-((a / 0.17) ** 2)) + 0.024 * Math.max(0, a - 0.62) ** 1.4 * 1.6;
+    const up = 0.019 - 0.012 * Math.max(0, a - 0.8) * 1.6;
+    p.setY(i, low + (up - low) * t);
+  }
   g.scale(1, 1, 1.18);
-  return g;
+  g.computeVertexNormals();
+  const arm = [-1, 1].map((s) => new THREE.BoxGeometry(0.003, 0.007, 0.085).translate(s * 0.0765, 0.004, -0.012));
+  return merge([g, ...arm]);
 }
 
 // ---------- Trikot-Shader ----------
@@ -352,7 +363,7 @@ function kitMaterial(data, kit) {
         vec2 luv = vec2(0.5 - vRest.x / 0.25, (y - 0.70) / 0.125 + 0.5);
         if (luv.x > 0.0 && luv.x < 1.0 && luv.y > 0.0 && luv.y < 1.0) c = mix(c, vec3(1.0), texture2D(uLogo, luv).a * backS * 0.95);
         // Stoffstruktur
-        c *= 0.97 + 0.03 * sin(vRest.y * 900.0) * sin(vRest.x * 900.0);
+        
         // Hose
         float th = dot(r - HP, KN - HP) / dot(KN - HP, KN - HP);
         float sh = max(vKit.y > 0.5 ? 1.0 : 0.0, 1.0 - edge(0.17 - 0.045 * smoothstep(0.05, -0.08, vRest.z), y));
@@ -378,12 +389,36 @@ function kitMaterial(data, kit) {
         float isHead = edge(0.0, neckY) * step(0.25, vKit.z);
         vec3 hd = mix(uSkin, uHair, edge(0.0, (r.y - ${(J.head.y - 0.03).toFixed(3)}) * 0.6 - (vRest.z - 0.0)) * edge(${(J.head.y - 0.035).toFixed(3)}, r.y));
         c = mix(c, hd, isHead);
-        if (isHead > 0.5) rough = 0.55;
+        if (isHead > 0.5) rough = dot(abs(c - uSkin), vec3(1.0)) < 0.01 ? 0.5 : 0.7;
         return c;
       }
+      float kH(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float kN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(kH(i), kH(i + vec2(1,0)), f.x), mix(kH(i + vec2(0,1)), kH(i + vec2(1,1)), f.x), f.y); }
+      float fold(vec2 p){ p += (kN(p * 0.7 + 3.0) - 0.5) * 1.6; float a = 1.0 - abs(kN(p) * 2.0 - 1.0), b = 1.0 - abs(kN(p * 2.1 + 9.0) * 2.0 - 1.0); return a * a * 0.7 + b * b * 0.3; }
+      /** Falten im Stoff (Meter): quer über Bauch und Rücken, längs um Ärmel und Hose. */
+      float cloth(vec3 r, float skin){ float y = (r.y - ${J.pelvis.y.toFixed(3)}) / ${(J.neck.y - J.pelvis.y).toFixed(3)};
+        float t = fold(vec2(r.x * 7.0 + r.z * 5.0, r.y * 21.0 - abs(r.x + 0.02) * 7.0 + r.x * 5.0 + r.z * 6.0)) * mix(0.0042, 0.0012, smoothstep(0.30, 0.80, y));
+        float arm = fold(vec2(abs(r.x) * 30.0, r.z * 14.0 + r.y * 9.0)) * 0.0034;
+        float leg = fold(vec2(abs(r.x) * 9.0 + r.z * 12.0, r.y * 26.0)) * 0.0016;
+        float h = vKit.x > 0.5 ? arm : vKit.y > 0.5 || y < 0.17 ? leg : t;
+        float knit = sin(r.y * 1500.0 + r.x * 500.0) * sin(r.x * 1500.0 - r.y * 500.0) * 0.00005;
+        float pore = (kN(r.xy * 900.0 + r.z * 500.0) - 0.5) * 0.00007 + (kN(r.xy * 60.0 + r.z * 40.0) - 0.5) * 0.0002;
+        return mix(h + knit, pore, skin);
+      }
       ${sh.fragmentShader}`
-      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat kitR; diffuseColor.rgb = kitColor(kitR);')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = kitR;');
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float kitR; diffuseColor.rgb = kitColor(kitR);
+        float skinM = step(kitR, 0.51); float ch = cloth(vRest, skinM);
+        if (skinM > 0.5) { float b1 = kN(vRest.xy * 34.0 + vRest.z * 21.0), b2 = kN(vRest.xy * 420.0 + vRest.z * 260.0);
+          diffuseColor.rgb *= mix(vec3(0.94, 0.88, 0.86), vec3(1.03, 1.02, 1.0), b1) * (0.95 + 0.08 * b2); kitR = 0.46; }
+        else { diffuseColor.rgb *= 0.86 + ch * 26.0; }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = kitR;')
+      .replace('#include <normal_fragment_maps>', `
+        { vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition); vec3 r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1) * faceDirection;
+          vec3 g = sign(det) * ((cloth(vRest + dFdx(vRest), skinM) - ch) * r1 + (cloth(vRest + dFdy(vRest), skinM) - ch) * r2); normal = normalize(abs(det) * normal - g * min(1.0, 3.0 / (1.0 + length(vViewPosition) * 0.18))); }`)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+        if (skinM > 0.5) { float w = max(0.0, (dot(normal, directLight.direction) + 0.35) / 1.35) - max(0.0, dot(normal, directLight.direction)); reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * vec3(0.55, 0.16, 0.09) * max(w, 0.0) * RECIPROCAL_PI; }
+        else { float f = pow(1.0 - max(dot(normal, normalize(vViewPosition)), 0.0), 4.0); reflectedLight.indirectDiffuse += diffuseColor.rgb * irradiance * f * 0.18; }`);
   };
   m.customProgramCacheKey = () => `kit-${J.pelvis.y.toFixed(3)}-${J.head.y.toFixed(3)}`;
   return m;
@@ -414,7 +449,7 @@ function helmetMaterial(kit) {
 }
 
 export const MY_KIT = {
-  jersey: '#ff5a1f', accent: '#ffffff', dark: '#12161d', shorts: '#10131a', skin: '#c98a66', hair: '#2a1c14',
+  jersey: '#ff5a1f', accent: '#ffffff', dark: '#12161d', shorts: '#10131a', skin: '#c08a6c', hair: '#2a1c14',
   sock: '#ffffff', glove: '#14171d', helmet: '#f4f6f8', frame: '#ff5a1f', rim: '#101216', bottle: '#f4f6f8', style: 0,
 };
 const JERSEYS = [
@@ -537,9 +572,9 @@ export class Cyclist {
     helmet.scale.setScalar(top / 0.164);
     helmet.position.set(0, top * 0.6, 0.028);
     helmet.rotation.x = 0.06;
-    const gl = add(P.glasses, mat({ color: '#0c0f14', roughness: 0.12, metalness: 0.6, side: THREE.DoubleSide }), this.b.head, false);
+    const gl = add(P.glasses, mat({ color: '#4a4f5a', roughness: 0.07, metalness: 0.92, side: THREE.DoubleSide }), this.b.head, false);
     gl.scale.setScalar(top / 0.164);
-    gl.position.set(0, top * 0.44, 0.042);
+    gl.position.set(0, top * 0.285, 0.062);
 
     this.phase = Math.random() * 6;
     this.spin = 0;

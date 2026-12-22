@@ -2,6 +2,7 @@
 // Jedes Teil bekommt seine Farbe über die Ecken, so wird alles in wenigen Zeichenaufrufen gemalt.
 
 import * as THREE from '../../vendor/three/three.module.min.js';
+import { NOISE } from './grass.js';
 import { sample, heightAt, rng, nearestIndex, inBridge, VOLCANO } from './track.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -9,7 +10,7 @@ const C = new THREE.Color();
 
 /** Sammelt Formen mit Farben und macht daraus eine einzige Geometrie. */
 export class Batch {
-  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.k = []; this.i = []; }
 
   add(geo, matrix, color, shade = 0) {
     const g = geo;
@@ -19,6 +20,7 @@ export class Batch {
     const base = this.p.length / 3;
     const v = V();
     C.set(color);
+    const kind = KIND[color] || 0;
     g.computeBoundingBox();
     const y0 = g.boundingBox.min.y;
     const hy = Math.max(1e-3, g.boundingBox.max.y - y0);
@@ -30,6 +32,7 @@ export class Batch {
       v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
       this.n.push(v.x, v.y, v.z);
       this.c.push(C.r * s, C.g * s, C.b * s);
+      this.k.push(kind);
     }
     if (g.index) for (let i = 0; i < g.index.count; i++) this.i.push(base + g.index.getX(i));
     else for (let i = 0; i < pos.count; i++) this.i.push(base + i);
@@ -46,6 +49,7 @@ export class Batch {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    g.setAttribute('kind', new THREE.Float32BufferAttribute(this.k, 1));
     g.setIndex(this.i);
     g.computeBoundingSphere();
     return g;
@@ -73,6 +77,38 @@ function roof(w, d, h, hip) {
 
 const WALLS = ['#fdf6e8', '#fbe9cf', '#f7d9b0', '#f4c6a0', '#ffffff', '#f3d6c2', '#e9efe9', '#f8e2a4', '#f2b8a0'];
 const TILES = ['#c4623c', '#b8552f', '#cf7044', '#a94a2c'];
+/** Oberfläche je Farbe: 1 Putz, 2 Dachziegel, 3 Pflaster, 4 Glas, sonst lackiert. */
+const KIND = { '#fffaf0': 1, '#d6cbb8': 3, '#efe9dd': 3, '#cfc3b0': 3, '#b9ab97': 3, '#d8cbb8': 3, '#d9dee3': 1, '#3b5b72': 4, '#35505f': 4, '#33424f': 4 };
+for (const c of WALLS) KIND[c] = 1;
+for (const c of TILES) KIND[c] = 2;
+
+/** Gebaute Flächen: echter Putz, Ziegel und Pflaster, aufgetragen nach der Richtung der Fläche. */
+function builtMaterial(tex, opts = {}) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0, ...opts });
+  m.userData.key = 'gebaut';
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { tPu: { value: tex.putz }, tPuN: { value: tex.putz_n }, tZi: { value: tex.ziegel }, tZiN: { value: tex.ziegel_n }, tPf: { value: tex.pflaster }, tPfN: { value: tex.pflaster_n } });
+    sh.vertexShader = `attribute float kind; varying float vK; varying vec3 vP; varying vec3 vNw;\n${sh.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvK = kind; vP = position; vNw = normal;');
+    sh.fragmentShader = `varying float vK; varying vec3 vP; varying vec3 vNw; uniform sampler2D tPu, tPuN, tZi, tZiN, tPf, tPfN; vec3 bN; float bR;
+      ${NOISE}
+      ${sh.fragmentShader}`
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec3 n = normalize(vNw); vec3 t = abs(n.y) > 0.98 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), n)); vec3 b = cross(n, t);
+          vec2 uv = vec2(dot(vP, t), dot(vP, b)); vec3 c = diffuseColor.rgb; bN = n; bR = 0.55; vec2 q = vec2(0.0);
+          float grime = vnoise(uv * vec2(0.9, 0.22)) * 0.6 + vnoise(uv * vec2(4.0, 0.7)) * 0.4;
+          if (vK < 0.5) { c *= 0.82 * (0.9 + 0.14 * grime); }
+          else if (vK < 1.5) { float p = texture2D(tPu, uv * 0.42).r * 0.55 + texture2D(tPu, uv * 0.09 + 0.3).r * 0.45; c *= 0.74 * mix(0.62, 1.38, p) * mix(0.80, 1.04, smoothstep(0.15, 0.6, grime)); q = texture2D(tPuN, uv * 0.42).xy * 2.0 - 1.0; bR = 0.92; }
+          else if (vK < 2.5) { vec3 z = texture2D(tZi, uv * 0.42).rgb; c = z * (0.55 + c * vec3(0.9, 2.0, 4.0)) * (0.72 + 0.5 * vnoise(uv * 0.7)); q = (texture2D(tZiN, uv * 0.42).xy * 2.0 - 1.0) * 1.3; bR = 0.85; }
+          else if (vK < 3.5) { vec3 z = texture2D(tPf, uv * 0.38).rgb; c = z * (0.45 + 0.75 * c) * (0.8 + 0.35 * vnoise(uv * 0.5)); q = texture2D(tPfN, uv * 0.38).xy * 2.0 - 1.0; bR = 0.88; }
+          else { c = vec3(0.012, 0.016, 0.02) + c * 0.12; bR = 0.06; q = (vec2(vnoise(uv * 1.3), vnoise(uv * 1.3 + 9.0)) - 0.5) * 0.05; }
+          bN = normalize(n + t * q.x + b * q.y); diffuseColor.rgb = c; }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = bR;')
+      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(mat3(uObj) * bN, 0.0)).xyz); vec3 nonPerturbedNormal = normal;');
+    sh.fragmentShader = sh.fragmentShader.replaceAll('mat3(uObj) * bN', 'normalize(vMo * bN)').replace('varying float vK;', 'varying float vK; varying mat3 vMo;');
+    sh.vertexShader = sh.vertexShader.replace('varying float vK;', 'varying float vK; varying mat3 vMo;').replace('vK = kind;', 'vK = kind; vMo = mat3(modelMatrix);');
+  };
+  return m;
+}
 const SHUT = ['#2f7d8c', '#3c8f5e', '#2d5fa3', '#7a4a34', '#4f8fb0'];
 const AWN = ['#e4483c', '#2a7fc4', '#f0b32e', '#2f9a68'];
 
@@ -175,10 +211,11 @@ function along(T, d, side = 0) {
 }
 
 /** Baut alles und hängt es in die Szene. Gibt bewegliche Teile zurück. */
-export function buildProps(scene, T, H, D, { shadows }) {
+export function buildProps(scene, T, H, D, { shadows, tex }) {
   const out = { boats: [], balloons: [], flags: [], lights: [] };
-  const paint = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const glow = new THREE.MeshBasicMaterial({ color: '#ffe2a8' });
+  const paint = builtMaterial(tex);
+  out.glow = new THREE.MeshBasicMaterial({ color: '#ffe2a8' });
+  const { glow } = out;
   const r = rng(2024);
   const put = (batch, mat = paint, cast = true) => {
     const m = new THREE.Mesh(batch.geometry(), mat);
@@ -238,7 +275,7 @@ export function buildProps(scene, T, H, D, { shadows }) {
     vil.add(CYL6, new THREE.Matrix4().makeScale(0.09, 2.4, 0.09).setPosition(0, 26.8, 12).premultiply(m), '#d9b14a');
   }
   put(vil);
-  out.windows = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#ffb45e', emissiveIntensity: 0 });
+  out.windows = builtMaterial(tex, { emissive: '#ffb45e', emissiveIntensity: 0 });
   put(lit, out.windows, false);
 
   // ---------- Promenade, Laternen, Absperrungen mit Bannern, Wimpel ----------
@@ -272,10 +309,10 @@ export function buildProps(scene, T, H, D, { shadows }) {
   }
   put(ban);
   for (const [k, bg, fg] of [[1, '#ff5a1f', '#ffffff'], [0, '#f4f6f8', '#e8480f']]) {
-    const tex = textTexture('TRAINIER', bg, fg, 512, 128);
+    const tt = textTexture('TRAINIER', bg, fg, 512, 128);
     const g = new THREE.PlaneGeometry(2.4, 0.86);
     const list = brands.filter((q) => (q[2] ? 1 : 0) === k);
-    const im = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ map: tex }), list.length);
+    const im = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ map: tt }), list.length);
     list.forEach(([d, s], i) => im.setMatrixAt(i, onRoad(T, d, s * 4.72).multiply(new THREE.Matrix4().makeRotationY(s > 0 ? Math.PI / 2 : -Math.PI / 2).setPosition(0, 0.62, 0))));
     im.frustumCulled = false;
     scene.add(im);
@@ -311,9 +348,9 @@ export function buildProps(scene, T, H, D, { shadows }) {
     b.box(m, 0, 5.38, 0, 13.7, 0.14, 1.8, fg);
     b.box(m, 0, 7.46, 0, 13.7, 0.14, 1.8, fg);
     put(b);
-    const tex = textTexture(text, bg, fg);
+    const tt = textTexture(text, bg, fg);
     for (const s of [-1, 1]) {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.86), new THREE.MeshLambertMaterial({ map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.18 }));
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.86), new THREE.MeshLambertMaterial({ map: tt, emissive: '#ffffff', emissiveMap: tt, emissiveIntensity: 0.18 }));
       p.applyMatrix4(new THREE.Matrix4().makeRotationY(s > 0 ? 0 : Math.PI).setPosition(0, 6.5, s * 0.87).premultiply(m));
       scene.add(p);
     }

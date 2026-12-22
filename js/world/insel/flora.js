@@ -2,6 +2,7 @@
 // die sich zur Kamera drehen. So passen 16 000 Bäume auf einen normalen Laptop.
 
 import * as THREE from '../../vendor/three/three.module.min.js';
+import { GLOW } from './grass.js';
 import { smooth, TREES, sample, heightAt, rng, inBridge, VOLCANO, GRID, CELL, SIZE } from './track.js';
 
 export function parseFlora(buf) {
@@ -39,9 +40,13 @@ export function parseFlora(buf) {
   return out;
 }
 
-/** Laub-Material: beide Seiten gleich hell, Wind, Schatten im Kroneninneren. */
-function leafMaterial(map, uTime, sway) {
-  const m = new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide, alphaTest: 0.42 });
+/** Kleine Blätter bleiben auch in der Ferne dicht: Deckkraft mit der Verkleinerung anheben. */
+const COVER = `{ vec2 tx = vMapUv * vec2(textureSize(map, 0)); vec2 gx = dFdx(tx), gy = dFdy(tx); float ml = max(0.0, 0.5 * log2(max(dot(gx, gx), dot(gy, gy)))); diffuseColor.a *= 1.0 + ml * 0.28; }`;
+
+/** Laub-Material: beide Seiten gleich hell, durchscheinend, Wind, Schatten im Kroneninneren. */
+function leafMaterial(map, uTime, sway, a2c) {
+  const m = new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide, alphaTest: 0.4, alphaToCoverage: a2c });
+  m.userData.key = `laub${sway}`;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uTime;
     sh.vertexShader = `attribute float ao; varying float vAo; uniform float uTime;\n${sh.vertexShader}`
@@ -51,26 +56,30 @@ function leafMaterial(map, uTime, sway) {
           vec3 ip = instanceMatrix[3].xyz;
           float w = sin(uTime * 1.3 + ip.x * 0.15 + ip.z * 0.1) + 0.5 * sin(uTime * 2.9 + ip.x + position.x * 1.7);
           transformed.xz += vec2(w, w * 0.6) * ${sway.toFixed(4)} * max(0.0, position.y);
+          transformed += 0.02 * sin(uTime * 5.0 + position.yzx * 3.0 + ip.x) * smoothstep(1.5, 4.0, position.y);
         #endif`);
     sh.fragmentShader = `varying float vAo;\n${sh.fragmentShader}`
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vAo * 1.18;');
+      .replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.rgb *= (vAo * vAo * 0.35 + vAo * 0.72) * vec3(1.02, 0.92, 0.95); ${COVER}`)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${GLOW}`);
   };
   return m;
 }
-function woodMaterial(map) {
-  const m = new THREE.MeshLambertMaterial({ map });
+function woodMaterial(map, normalMap) {
+  const m = new THREE.MeshLambertMaterial(normalMap ? { map, normalMap } : { map });
+  if (normalMap) m.normalScale.set(1.4, 1.4);
+  m.userData.key = `holz${normalMap ? 1 : 0}`;
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = `attribute float ao; varying float vAo;\n${sh.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAo = ao;');
-    sh.fragmentShader = `varying float vAo;\n${sh.fragmentShader}`.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vAo;');
+    sh.fragmentShader = `varying float vAo;\n${sh.fragmentShader}`.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vAo * 1.3;');
   };
   return m;
 }
 
-const GROUND = ['gras', 'blumeW', 'blumeP', 'blumeB', 'busch', 'busch2', 'blueten', 'stein'];
+const GROUND = ['hoch', 'blumeW', 'blumeG', 'blumeB', 'busch', 'busch2', 'blueten', 'fels1', 'fels2', 'fels3'];
 
 export class Flora {
-  constructor(scene, data, tex, T, H, D, surf, trees, { shadows, near, tufts, uTime }) {
+  constructor(scene, data, tex, T, H, D, surf, trees, { shadows, near, tufts, uTime, a2c }) {
     this.T = T; this.H = H; this.D = D; this.surf = surf; this.trees = trees;
     this.near = near;
     this.nTuft = tufts;
@@ -84,11 +93,11 @@ export class Flora {
     this.last = { x: 1e9, z: 1e9 };
     this.seg = -1;
     this.uNear = { value: near };
-    const leafM = leafMaterial(tex.atlas, uTime, 0.0035);
-    const tuftM = leafMaterial(tex.atlas, uTime, 0.05);
-    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex.atlas, alphaTest: 0.42, side: THREE.DoubleSide });
-    const wood = { oak: woodMaterial(tex.bark_oak), pine: woodMaterial(tex.bark_pine) };
-    this.mats = [leafM, tuftM, depth, wood.oak, wood.pine];
+    const leafM = leafMaterial(tex.atlas, uTime, 0.0035, a2c);
+    const tuftM = leafMaterial(tex.atlas, uTime, 0.05, a2c);
+    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex.atlas, alphaTest: 0.4, side: THREE.DoubleSide });
+    const wood = { oak: woodMaterial(tex.bark_oak, tex.bark_oak_n), pine: woodMaterial(tex.bark_pine), birke: woodMaterial(tex.bark_birke), palme: woodMaterial(tex.bark_palme) };
+    this.mats = [leafM, tuftM, depth, ...Object.values(wood)];
 
     // ---------- nahe Bäume ----------
     const cap = 420;
@@ -117,7 +126,9 @@ export class Flora {
     g.setIndex([0, 1, 2, 0, 2, 3]);
     const a = new Float32Array(N * 4);
     const b = new Float32Array(N * 4);
+    const yaw = new Float32Array(N);
     for (let i = 0; i < N; i++) {
+      yaw[i] = trees[i * 7 + 4];
       const o = i * 7;
       const f = data[TREES[trees[o + 6]]].far;
       a.set([trees[o], trees[o + 1], trees[o + 2], trees[o + 5]], i * 4);
@@ -125,24 +136,29 @@ export class Flora {
     }
     g.setAttribute('iA', new THREE.InstancedBufferAttribute(a, 4));
     g.setAttribute('iB', new THREE.InstancedBufferAttribute(b, 4));
+    g.setAttribute('iC', new THREE.InstancedBufferAttribute(yaw, 1));
     g.instanceCount = N;
-    const fm = new THREE.MeshLambertMaterial({ map: tex.far, alphaTest: 0.4, side: THREE.DoubleSide });
+    const fm = new THREE.MeshLambertMaterial({ map: tex.far, alphaTest: 0.4, side: THREE.DoubleSide, alphaToCoverage: a2c });
+    fm.userData.key = 'fern';
     fm.onBeforeCompile = (sh) => {
       sh.uniforms.uNear = this.uNear;
-      sh.vertexShader = `attribute vec4 iA; attribute vec4 iB; uniform float uNear; varying vec2 vQ; varying float vTint; varying vec3 vSide;\n${sh.vertexShader}`
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2(mix(iB.x, iB.y, uv.x), uv.y); vQ = uv; vTint = iA.w;')
-        .replace('#include <begin_vertex>', `vec2 toC = cameraPosition.xz - iA.xyz.xz;
-          float dc = length(toC); toC /= max(dc, 0.001);
-          vec3 sd = vec3(toC.y, 0.0, -toC.x);
-          vSide = sd;
+      sh.uniforms.tFarN = { value: tex.far_n };
+      // vier Ansichten je Baum: die passende zur Blickrichtung wählen
+      sh.vertexShader = `attribute vec4 iA; attribute vec4 iB; attribute float iC; uniform float uNear; varying float vTint; varying vec3 vSide; varying vec3 vFwd;\n${sh.vertexShader}`
+        .replace('#include <uv_vertex>', `#include <uv_vertex>
+          vec2 toC = cameraPosition.xz - iA.xz; float dc = length(toC); toC /= max(dc, 0.001);
+          float vw = mod(floor((atan(toC.x, toC.y) - iC) / 1.5707963 + 0.5), 4.0);
+          vMapUv = vec2(mix(iB.x, iB.y, uv.x), (3.0 - vw + clamp(uv.y, 0.004, 0.996)) / 4.0); vTint = iA.w;`)
+        .replace('#include <begin_vertex>', `vec3 sd = vec3(toC.y, 0.0, -toC.x); vSide = sd; vFwd = vec3(toC.x, 0.0, toC.y);
           float on = step(uNear, dc);
-          vec3 transformed = iA.xyz + (sd * position.x * iB.z * (fract(iA.w * 13.0) < 0.5 ? 1.0 : -1.0) + vec3(0.0, position.y * iB.w, 0.0)) * on;`);
-      sh.fragmentShader = `varying vec2 vQ; varying float vTint; varying vec3 vSide;\n${sh.fragmentShader}`
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(0.86, 0.92, 0.84), vec3(1.16, 1.1, 0.94), vTint) * (0.72 + 0.42 * vQ.y);')
+          vec3 transformed = iA.xyz + (sd * position.x * iB.z + vec3(0.0, position.y * iB.w, 0.0)) * on;`);
+      sh.fragmentShader = `uniform sampler2D tFarN; varying float vTint; varying vec3 vSide; varying vec3 vFwd;\n${sh.fragmentShader}`
+        .replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(0.86, 0.92, 0.84), vec3(1.16, 1.1, 0.94), vTint) * vec3(0.76, 0.68, 0.74); ${COVER}`)
         .replace('#include <normal_fragment_begin>', `
-          vec3 fwd = cross(vSide, vec3(0.0, 1.0, 0.0));
-          vec3 wn = normalize(vSide * (vQ.x - 0.5) * 1.7 + vec3(0.0, 0.25 + (vQ.y - 0.4) * 1.1, 0.0) - fwd * 0.55);
-          vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;`);
+          vec3 bn = texture2D(tFarN, vMapUv).xyz * 2.0 - 1.0;
+          vec3 wn = normalize(vSide * bn.x + vec3(0.0, bn.y, 0.0) + vFwd * bn.z);
+          vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
+        .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${GLOW.replace('* th', '* th * 0.45')}`);
     };
     this.mats.push(fm);
     this.far = new THREE.Mesh(g, fm);
@@ -160,18 +176,20 @@ export class Flora {
     }
 
     // ---------- Straßenrand ----------
-    const stone = stoneGeometry();
-    const stoneM = new THREE.MeshLambertMaterial({ map: tex.fels });
+    const stoneM = new THREE.MeshLambertMaterial({ map: tex.felsen, normalMap: tex.felsen_n, color: '#c9c4b8' });
+    stoneM.normalScale.set(1.5, 1.5);
+    stoneM.userData.key = 'stein';
     this.mats.push(stoneM);
     this.SEG = 16;
     this.K = 11;
     this.ground = GROUND.map((k) => {
-      const im = new THREE.InstancedMesh(k === 'stein' ? stone : data[k].leaf, k === 'stein' ? stoneM : tuftM, k === 'gras' ? tufts * this.K : (k.startsWith('blume') ? 130 : 60) * this.K);
+      const isStone = k.startsWith('fels');
+      const im = new THREE.InstancedMesh(data[k].leaf, isStone ? stoneM : tuftM, k === 'hoch' ? tufts * this.K : (k.startsWith('blume') ? 130 : 60) * this.K);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false;
       im.receiveShadow = shadows;
-      im.castShadow = shadows && !['gras', 'blumeW', 'blumeP', 'blumeB'].includes(k);
-      if (im.castShadow && k !== 'stein') im.customDepthMaterial = depth;
+      im.castShadow = shadows && !['hoch', 'blumeW', 'blumeG', 'blumeB'].includes(k);
+      if (im.castShadow && !isStone) im.customDepthMaterial = depth;
       im.setColorAt(0, this.c.set('#fff'));
       im.count = 0;
       scene.add(im);
@@ -255,14 +273,14 @@ export class Flora {
       const e = [p.x, h - 0.04, p.z, r() * 6.283, size, r()];
       if (i >= this.nTuft) {
         const a = Math.abs(side);
-        if (vul > 0.4 || steep > 0.3) { if (r() < 0.8 && a > 6.4) { e[4] = 0.3 + r() ** 3 * 2.2; e[1] = h - e[4] * 0.3; out[7].push(e); } continue; }
+        if (vul > 0.4 || steep > 0.3) { if (r() < 0.8 && a > 6.4) { e[4] = 0.3 + r() ** 3 * 2.2; e[1] = h - e[4] * 0.3; out[7 + Math.floor(r() * 3)].push(e); } continue; }
         if (village) { if (a > 7.6 && a < 9 && r() < 0.5) out[6].push(e); continue; }
         if (a < 7) continue;
         const forest = this.surf.A[k * 4 + 2] / 255;
         const q = r();
-        if (h < 5) { if (q < 0.2) out[7].push([e[0], h - 0.15, e[2], e[3], 0.3 + r() * 0.6, e[5]]); continue; }
+        if (h < 5) { if (q < 0.2) out[7 + Math.floor(r() * 3)].push([e[0], h - 0.15, e[2], e[3], 0.3 + r() * 0.6, e[5]]); continue; }
         if (q < 0.18 + forest * 0.5) out[r() < 0.5 ? 4 : 5].push(e);
-        else if (q > 0.93) { e[4] = 0.3 + r() * 0.9; out[7].push(e); } else if (h < 60 && q > 0.88) out[6].push(e);
+        else if (q > 0.94) { e[4] = 0.3 + r() * 0.9; out[7 + Math.floor(r() * 3)].push(e); } else if (h < 60 && q > 0.915 && r() < 0.5) out[6].push(e);
         continue;
       }
       if (vul > 0.35 && r() < vul * 1.2) continue;
@@ -271,7 +289,7 @@ export class Flora {
       if (steep > 0.35) continue;
       const patch = Math.sin(d * 0.21 + side * 0.3) > 0.25;
       if (rich > 0.35 && patch && r() < 0.3) { e[4] = 0.55 + r() * 0.4; out[r() < 0.75 ? flower : 1 + Math.floor(r() * 3)].push(e); }
-      else { e[4] = low; out[0].push(e); }
+      else if (Math.abs(side) > 6.6 && r() < 0.6) { e[4] = 0.5 + r() * 0.45 + low * 0.2; out[0].push(e); }
     }
     if (this.segCache.size > 60) this.segCache.clear();
     this.segCache.set(s, out);
@@ -292,12 +310,12 @@ export class Flora {
         for (const e of l) {
           if (n[t] >= cap) break;
           this.q.setFromAxisAngle(this.up, e[3]);
-          if (t === 7) this.s.set(e[4] * (0.8 + e[5] * 0.6), e[4] * (0.6 + e[5] * 0.4), e[4]);
+          if (t >= 7) this.s.set(e[4] * (1.5 + e[5] * 0.8), e[4] * (1.2 + e[5] * 0.7), e[4] * 1.7);
           else this.s.setScalar(e[4]);
           this.m4.compose(this.p.set(e[0], e[1], e[2]), this.q, this.s);
           im.setMatrixAt(n[t], this.m4);
           const v = e[5];
-          im.setColorAt(n[t], t === 7 ? this.c.setRGB(0.8 + v * 0.3, 0.78 + v * 0.3, 0.75 + v * 0.3) : this.c.setRGB(1.5 + 0.6 * v, 1.42 + 0.3 * v, 0.9 + 0.2 * v));
+          im.setColorAt(n[t], t >= 7 ? this.c.setRGB(0.8 + v * 0.3, 0.78 + v * 0.3, 0.75 + v * 0.3) : t === 6 ? this.c.setRGB(3.6 + v * 1.5, 0.28 + 0.2 * v, 6.5 - 2 * v) : this.c.setRGB(0.9 + 0.4 * v, 0.92 + 0.22 * v, 0.85 + 0.2 * v));
           n[t]++;
         }
       });
@@ -311,28 +329,4 @@ export class Flora {
     this.far.geometry.dispose();
     for (const m of this.mats) m.dispose();
   }
-}
-
-function stoneGeometry() {
-  const g = new THREE.IcosahedronGeometry(1, 2);
-  const p = g.attributes.position;
-  const uv = g.attributes.uv;
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const n = Math.sin(v.x * 3.1 + 1) * Math.cos(v.y * 2.7) * 0.16 + Math.sin(v.z * 5.3 + v.x * 4) * 0.07 + Math.sin(v.y * 7 + v.z * 3) * 0.04;
-    uv.setXY(i, v.x * 0.5 + v.y * 0.2, v.z * 0.5 + v.y * 0.3);
-    v.multiplyScalar(1 + n);
-    p.setXYZ(i, v.x, v.y * 0.85, v.z);
-  }
-  g.computeVertexNormals();
-  // weichere, felsige Flächen: Normalen etwas nach außen mischen
-  const nr = g.attributes.normal;
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i).normalize().multiplyScalar(0.7);
-    v.x += nr.getX(i); v.y += nr.getY(i); v.z += nr.getZ(i);
-    v.normalize();
-    nr.setXYZ(i, v.x, v.y, v.z);
-  }
-  return g;
 }
