@@ -113,7 +113,7 @@ export class Grass {
             float an = h3 * 6.2831853; gRot = mat2(cos(an), sin(an), -sin(an), cos(an));
             gPos = vec3(w.x, h - 0.015, w.y);
             float dry; vec3 ti = gTint(w, B.b, h, dry); dry = clamp(dry + (gt.y - 0.5) * 0.5 + (h2 - 0.5) * 0.25, 0.0, 1.0);
-            vC = gMean(dry) * ti * mix(0.42, 1.45, gt.x) * (0.85 + 0.3 * h3);
+            vC = gMean(dry) * ti * mix(0.42, 1.45, gt.x) * (0.85 + 0.3 * h3) * ${L.geo ? 'mix(1.0, 0.7, smoothstep(0.25, 0.95, r / uG.z))' : '1.0'};
           }
           ${sh.vertexShader}`
           .replace('#include <beginnormal_vertex>', 'gSetup(); vec3 objectNormal = normalize(vec3(gRot * normal.xz, normal.y).xzy * 0.55 + vec3(0.0, 1.0, 0.0));')

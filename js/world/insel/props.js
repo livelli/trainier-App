@@ -326,11 +326,21 @@ export function buildProps(scene, T, H, D, { shadows, tex }) {
   for (let d = start - 300; d < start + 300; d += 30) {
     if (Math.abs(d - start) < 14) continue;
     const m = onRoad(T, d);
+    let last = null;
     for (let i = 0; i <= 30; i++) {
       const t = i / 30;
       const x = lerpN(-8.6, 8.6, t);
       const y = 7.6 - 1.5 * (1 - (2 * t - 1) ** 2);
       wim.add(tri, new THREE.Matrix4().makeTranslation(x, y, 0).premultiply(m), FL[i % FL.length]);
+      if (i) rod(wim, last, V(x, y, 0).applyMatrix4(m), 0.012, '#e8e8e4', CYL6);
+      last = V(x, y, 0).applyMatrix4(m);
+    }
+    // Wo kein Haus steht, hält ein Mast die Kette
+    for (const s of [-1, 1]) {
+      const a = V(s * 8.6, 0, 0).applyMatrix4(m);
+      if (taken.some((t) => Math.hypot(t[0] - a.x, t[1] - a.z) < t[2] * 0.5 + 1.5)) continue;
+      const foot = Math.min(heightAt(H, a.x, a.z), a.y) - 0.5;
+      rod(wim, V(a.x, foot, a.z), V(a.x, a.y + 7.75, a.z), 0.055, '#eceff1', CYL6);
     }
   }
   put(wim, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), false);

@@ -26,8 +26,8 @@ export const QUALITY = {
  */
 export const LOOKS = {
   tag: { name: 'Sonniger Tag', el: 47.9, az: 128, photo: 214.2, sun: '#fff0dc', sunI: 15.5, sky: [0.94, 1, 1.08], exp: 0.68, sat: 1.18, tint: [1.02, 1, 0.97], fog: 0.00011, cloud: 0.62, ray: 0.12, glow: 3, deep: '#0b3f66', shallow: '#2fb5ac', horizon: '#c4d8ea' },
-  abend: { name: 'Goldener Abend', el: 8, az: 112, photo: 239.7, sun: '#ff9a52', sunI: 7.5, sky: [1.02, 1, 0.98], exp: 0.62, sat: 1.22, tint: [1.03, 1, 0.96], fog: 0.00016, cloud: 0.25, ray: 0.3, glow: 5, deep: '#1c3550', shallow: '#4a8f96', horizon: '#e8b090' },
-  morgen: { name: 'Klarer Morgen', el: 17, az: 62, photo: 217, sun: '#ffd8aa', sunI: 9, sky: [1.02, 1, 0.98], exp: 0.9, sat: 1.1, tint: [1.02, 1, 0.98], fog: 0.00024, cloud: 0.3, ray: 0.26, glow: 4, deep: '#1f4c68', shallow: '#4fa9a6', horizon: '#dfe2dc' },
+  abend: { name: 'Goldener Abend', el: 8, az: 112, photo: 239.7, sun: '#ff9a52', sunI: 7.5, sky: [1.02, 1, 0.98], exp: 0.7, sat: 1.2, tint: [1.03, 1, 0.96], fog: 0.00016, cloud: 0.25, ray: 0.3, glow: 5, deep: '#1c3550', shallow: '#4a8f96', horizon: '#e8b090' },
+  morgen: { name: 'Milder Morgen', el: 17, az: 62, photo: 217, sun: '#ffd8aa', sunI: 9, sky: [1.02, 1, 0.98], exp: 0.9, sat: 1.1, tint: [1.02, 1, 0.98], fog: 0.00024, cloud: 0.3, ray: 0.26, glow: 4, deep: '#1f4c68', shallow: '#4fa9a6', horizon: '#dfe2dc' },
   nacht: { name: 'Sternennacht', el: 38, az: 140, photo: 0, sun: '#b4c8ff', sunI: 3.4, sky: [1, 1, 1], exp: 0.24, sat: 1.05, tint: [0.94, 0.99, 1.08], fog: 0.00013, cloud: 0.4, ray: 0, glow: 14, deep: '#0a2238', shallow: '#1b5a6e', horizon: '#4a5f8a' },
 };
 /** Sparstufen: erst die Kamera-Effekte, dann Halme und Auflösung, ganz zuletzt die Schatten. */
@@ -351,7 +351,7 @@ export class Island {
   // ---------- Meer ----------
   makeWater() {
     this.uWat = {
-      tA: { value: this.tA }, tW: { value: this.tex.wellen }, uTime: this.uTime, ...this.U, uSunC: this.uSky.uSunC, uDeep: { value: new THREE.Color() }, uShal: { value: new THREE.Color() },
+      tA: { value: this.tA }, tW: { value: this.tex.wellen }, uTime: this.uTime, ...this.U, uSunC: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uShal: { value: new THREE.Color() },
       fogDensity: { value: 0.0002 }, uNight: this.uSky.uNight, uAmb: { value: new THREE.Color() },
     };
     const m = new THREE.ShaderMaterial({
@@ -476,7 +476,7 @@ export class Island {
           if (eg > 0.0) {
             vec3 gv = texture(tC, vec3(vW.xz * 0.55, 6.0)).rgb * (0.7 + 0.5 * nf); vec2 gn = texture(tN, vec3(vW.xz * 0.55, 6.0)).xy * 2.0 - 1.0;
             float dry; vec3 ti = gTint(vW.xz, texture2D(tB, (vW.xz + ${(SIZE / 2 + CELL / 2).toFixed(1)}) / ${SIZE.toFixed(1)}).b, vW.y, dry);
-            vec3 gg = mix(texture(tC, vec3(vW.xz * 0.34, 0.0)).rgb, gMean(dry), 0.35) * ti * (0.65 + 0.35 * nf);
+            vec3 gg = mix(texture(tC, vec3(vW.xz * 0.34, 0.0)).rgb, gMean(dry), 0.35) * ti * (0.50 + 0.32 * nf);
             float gi = smoothstep(0.40, 0.62, (s - 4.15) * 0.9 + rag * 0.75); // Gras wächst hinein
             gv = mix(gv, gg, gi); 
             vec3 pv = texture2D(tPf, vW.xz * 0.4).rgb * 0.9;

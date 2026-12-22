@@ -11,5 +11,6 @@
 - `himmel_tag.webp`, `himmel_morgen.webp`, `himmel_abend.webp`: Himmelsfotos „Kloofendal 48d Partly Cloudy“, „Winter Lake 01“, „The Sky Is On Fire“ von Poly Haven (CC0), Horizont bereinigt.
 - `himmel_nacht.webp`, `wellen.webp`, `ziegel.webp`, `ziegel_n.webp`, `bark_palme.webp`: selbst berechnet.
 - `g0` bis `g6`, `asphalt`, `putz`, `pflaster`, `bark_oak` (jeweils mit `_n` oder `n` für die Oberflächenrichtung): Fotos von Poly Haven (CC0), Farben angeglichen.
-- `bark_pine.webp`, `bark_birke.webp`: Rinden-Bilder aus ez-tree (MIT).
+- `bark_pine.webp`, `bark_birke.webp`: Rinden-Bilder aus ez-tree, MIT-Lizenz (siehe `LICENSE-ez-tree.txt`).
+- Schriften Barlow und Barlow Condensed (SIL Open Font License), geladen von Google Fonts.
 - `js/vendor/three/`: three.js, MIT-Lizenz (siehe `LICENSE` dort).

@@ -68,9 +68,12 @@ export function litUniforms() {
   };
 }
 
-const TRI = new THREE.BufferGeometry();
-TRI.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
-TRI.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2));
+function triangle() {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2));
+  return g;
+}
 export const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
 /** Ein Vollbild-Durchgang. */
@@ -78,7 +81,8 @@ export class Pass {
   constructor(fragmentShader, uniforms, extra = {}) {
     this.m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false, ...extra });
     this.u = uniforms;
-    this.mesh = new THREE.Mesh(TRI, this.m);
+    this.geo = triangle();
+    this.mesh = new THREE.Mesh(this.geo, this.m);
     this.mesh.frustumCulled = false;
     this.cam = new THREE.Camera();
   }
@@ -88,7 +92,7 @@ export class Pass {
     r.render(this.mesh, this.cam);
   }
 
-  dispose() { this.m.dispose(); }
+  dispose() { this.m.dispose(); this.geo.dispose(); }
 }
 
 /**

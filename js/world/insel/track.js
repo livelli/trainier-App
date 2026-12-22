@@ -301,6 +301,23 @@ export function buildTerrain(T) {
       D[k] = Math.min(D[k], BR[k], 255);
     }
   }
+  // Unter der Fahrbahn (auch an den Brückenenden) bleibt das Gelände überall ein Stück tiefer als der Asphalt
+  const near = new Map();
+  for (let i = 0; i < T.n; i++) {
+    const gx = Math.round((T.x[i] + half) / CELL);
+    const gz = Math.round((T.z[i] + half) / CELL);
+    for (let b = -3; b <= 3; b++) {
+      for (let a = -3; a <= 3; a++) {
+        const k = (gz + b) * N + gx + a;
+        const dx = (gx + a) * CELL - half - T.x[i];
+        const dz = (gz + b) * CELL - half - T.z[i];
+        const d = Math.hypot(dx, dz);
+        if (d > 10 || (near.has(k) && near.get(k).d <= d)) continue;
+        near.set(k, { d, y: T.y[i] + T.grade[i] * (dx * T.tx[i] + dz * T.tz[i]) });
+      }
+    }
+  }
+  for (const [k, { y }] of near) H[k] = Math.min(H[k], y - 0.15);
   return { H, D };
 }
 

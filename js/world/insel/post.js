@@ -41,7 +41,7 @@ export class Post {
         for (int i = -3; i <= 3; i++) { if (i == 0) continue; vec2 q = vUv + uDir * float(i); float k = exp(-abs(lin(q) - z) / (0.012 * z + 0.02)) * (1.0 - abs(float(i)) * 0.16); s += texture2D(t, q).r * k; w += k; }
         gl_FragColor = vec4(s / w); }`, { ...cam, t: { value: null }, uDir: v2() });
     this.pDown = new Pass(`varying vec2 vUv; uniform sampler2D t; uniform vec2 uPx; uniform float uFirst;
-      vec3 s(float x, float y){ vec3 c = min(texture2D(t, vUv + uPx * vec2(x, y)).rgb, vec3(40.0)); return uFirst > 0.0 ? c / (1.0 + max(c.r, max(c.g, c.b)) * uFirst) : c; }
+      vec3 s(float x, float y){ vec3 c = texture2D(t, vUv + uPx * vec2(x, y)).rgb; c = c.r + c.g + c.b >= 0.0 ? min(c, vec3(40.0)) : vec3(0.0); return uFirst > 0.0 ? c / (1.0 + max(c.r, max(c.g, c.b)) * uFirst) : c; }
       void main(){ vec3 c = s(0.,0.) * 0.125 + (s(-1.,1.) + s(1.,1.) + s(-1.,-1.) + s(1.,-1.)) * 0.125 + (s(-2.,0.) + s(2.,0.) + s(0.,2.) + s(0.,-2.)) * 0.0625 + (s(-2.,2.) + s(2.,2.) + s(-2.,-2.) + s(2.,-2.)) * 0.03125;
         gl_FragColor = vec4(uFirst > 0.0 ? c / max(1.0 - max(c.r, max(c.g, c.b)) * uFirst, 0.05) : c, 1.0); }`, { t: { value: null }, uPx: v2(), uFirst: { value: 0 } });
     this.pUp = new Pass(`varying vec2 vUv; uniform sampler2D t, tB; uniform vec2 uPx; uniform float uK;
@@ -64,7 +64,7 @@ export class Post {
         v = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116) * v;
         return clamp(v, 0.0, 1.0); }
       void main(){
-        vec3 c = texture2D(t, vUv).rgb;
+        vec3 c = texture2D(t, vUv).rgb; if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0); // ungültige Werte einzelner Grafikkarten abfangen
         // Schärfen gegen die leichte Unschärfe der Kantenglättung
         vec3 n = texture2D(t, vUv + vec2(0., uPx.y)).rgb, s = texture2D(t, vUv - vec2(0., uPx.y)).rgb, e = texture2D(t, vUv + vec2(uPx.x, 0.)).rgb, w = texture2D(t, vUv - vec2(uPx.x, 0.)).rgb;
         vec3 mn = min(c, min(min(n, s), min(e, w))), mx = max(c, max(max(n, s), max(e, w)));
