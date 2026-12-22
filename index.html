@@ -41,6 +41,20 @@
       <button data-connect="cad">Kadenzsensor verbinden</button>
       <button data-disconnect="cad" class="secondary" hidden>Trennen</button>
     </div>
+    <div class="device" id="dev-pm">
+      <h2>Powermeter</h2>
+      <p class="status">nicht verbunden</p>
+      <button data-connect="pm">Powermeter verbinden</button>
+      <button data-disconnect="pm" class="secondary" hidden>Trennen</button>
+      <p class="sub">Z. B. Quarq: vorher die Kurbel drehen, damit er aufwacht. Liefert Kadenz und auf Wunsch Watt.</p>
+      <label class="option">Watt anzeigen und aufzeichnen vom
+        <select id="power-source">
+          <option value="trainer">Trainer (passt zum ERG-Ziel)</option>
+          <option value="pm">Powermeter</option>
+        </select>
+      </label>
+      <p class="sub">ERG regelt immer mit der Messung des Trainers. Der Powermeter zeigt oft ein paar Prozent weniger.</p>
+    </div>
   </section>
 
   <label class="option">
@@ -75,10 +89,8 @@
       </label>
       <label>Bildqualität
         <select id="world-quality">
-          <option value="hoch">realistisch (3D)</option>
-          <option value="niedrig">realistisch, schonend (falls es ruckelt)</option>
-          <option value="einfach">einfach (für schwache Laptops)</option>
-          <option value="einfach-niedrig">einfach, schonend</option>
+          <option value="hoch">hoch</option>
+          <option value="niedrig">niedrig (falls es ruckelt)</option>
         </select>
       </label>
       <label>Dein Gewicht in kg <input id="world-rider" type="number" inputmode="decimal" min="30" max="200" step="0.5"></label>
@@ -104,6 +116,7 @@
   <section class="panel">
     <h2>Workouts</h2>
     <p class="sub">Alle Werte richten sich nach deiner FTP. Ohne verbundenen Trainer läuft nur die Uhr.</p>
+    <p class="sub planned-status"><span id="planned-status"></span> <button id="planned-allow" class="secondary" hidden>Geplante Workouts laden</button></p>
     <div id="workout-list" class="workout-list"><p class="sub">Lade Workouts …</p></div>
     <div class="workout-extra">
       <button id="free-ride" class="secondary">Freie Fahrt mit fester Wattzahl</button>
@@ -193,7 +206,6 @@
 
 <div id="world" class="world" hidden aria-hidden="true">
   <canvas id="w-canvas" class="world-canvas"></canvas>
-  <canvas id="w-canvas3d" class="world-canvas" hidden></canvas>
   <div class="world-side">
     <canvas id="w-map" class="world-map"></canvas>
     <div class="world-box">
@@ -215,6 +227,7 @@
       <span class="dev-dot" id="dd-trainer">Trainer</span>
       <span class="dev-dot" id="dd-hr">Puls</span>
       <span class="dev-dot" id="dd-cad">Kadenz</span>
+      <span class="dev-dot" id="dd-pm" hidden>Powermeter</span>
     </div>
   </div>
 
@@ -232,7 +245,7 @@
 
   <div class="tiles">
     <div class="tile" id="t-power">
-      <span class="tile-label">Watt</span>
+      <span class="tile-label">Watt · 3 s</span>
       <span class="tile-value" id="r-power">–</span>
       <span class="tile-sub" id="r-target">Ziel –</span>
     </div>
@@ -282,6 +295,7 @@
     <span class="spacer"></span>
     <span id="r-adjust" class="ride-sub"></span>
     <button id="r-world" class="sound-btn" aria-pressed="false">Welt</button>
+    <button id="r-auto" class="sound-btn" title="In der Pause automatisch weiterfahren, sobald du 3 Sekunden trittst" aria-pressed="true">Auto-Weiter</button>
     <button id="r-sound" class="sound-btn">Ton</button>
     <button id="r-end">Workout beenden</button>
   </div>

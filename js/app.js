@@ -4,8 +4,10 @@ import { ErgController } from './erg.js';
 import { parseZwo, totalDuration, formatTime, cadenceTarget, formatCadence, segmentFeel, segmentEffort, previewFor } from './workout.js';
 import { Sound, soundCue, SOUND_LABELS } from './sound.js';
 import { WorkoutPlayer } from './player.js';
+import { AutoResume } from './autoresume.js';
+import { RollingAverage } from './smooth.js';
 import { powerZone } from './zones.js';
-import { normalizeEntry, planDate, sortByPlan, defaultBriefing } from './plan.js';
+import { normalizeEntry, planDate, sortByPlan, defaultBriefing, parseIsoDate } from './plan.js';
 import { Recording } from './recorder.js';
 import { encodeFit, fitFileName } from './fit.js';
 import { saveRide, getRide, deleteRide, listRides } from './storage.js';
@@ -16,7 +18,7 @@ import { BUILTIN_ROUTES, builtinRoute, gpxSource, routeFromSource } from './worl
 import { DEFAULT_RIDER_KG, DEFAULT_BIKE_KG } from './world/physics.js';
 import {
   parseIndoorBikeData, parseMachineFeature, parsePowerRange,
-  parseHeartRate, parseCscMeasurement, CadenceCalculator, toHex,
+  parseHeartRate, parseCscMeasurement, parseCyclingPower, CadenceCalculator, toHex,
 } from './parsers.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -86,13 +88,43 @@ const latest = {
   cad: { value: null, at: 0 },
   speed: { value: null, at: 0 },
   trainerCad: { value: null, at: 0 },
+  trainerPower: { value: null, at: 0 },
+  powerShown: { value: null, at: 0 },
+  pmPower: { value: null, at: 0 },
 };
 
+// Watt-Anzeige über 3 s geglättet, die Aufzeichnung bekommt weiter die echten Werte.
+const powerAvg = new RollingAverage(3000);
+
 function setMetric(key, value) {
-  latest[key] = { value, at: Date.now() };
+  const at = Date.now();
+  latest[key] = { value, at };
+  if (key === 'power') powerAvg.add(value, at);
 }
 
 const cadenceCalc = new CadenceCalculator();
+const pmCadenceCalc = new CadenceCalculator();
+const PM_FRESH_MS = 3000;
+let pmPowerAt = 0;
+let powerFromPm = false; // stammt latest.power gerade vom Powermeter?
+
+// Kadenz kommt vom Kadenzsensor, wenn er verbunden ist, sonst vom Powermeter.
+function cadenceSource() {
+  if (devices.cad.connected) return cadenceCalc;
+  if (devices.pm.connected) return pmCadenceCalc;
+  return null;
+}
+
+// Woher die angezeigten und aufgezeichneten Watt kommen: 'trainer' (Voreinstellung) oder 'pm'.
+// ERG regelt immer mit der Messung des Trainers, deshalb passt die Trainer-Anzeige zum Ziel.
+const POWER_SOURCE_KEY = 'trainerApp.powerSource';
+let powerSource = 'trainer';
+try { if (localStorage.getItem(POWER_SOURCE_KEY) === 'pm') powerSource = 'pm'; } catch { /* Voreinstellung */ }
+
+// Liefert der Powermeter gerade Watt und ist er als Quelle gewählt, gelten seine Watt.
+function pmPowerActive(now = Date.now()) {
+  return powerSource === 'pm' && devices.pm.connected && now - pmPowerAt <= PM_FRESH_MS;
+}
 
 setInterval(() => {
   const now = Date.now();
@@ -102,15 +134,27 @@ setInterval(() => {
   };
   // Kadenz fällt auf 0, wenn der Sensor keine neuen Umdrehungen meldet.
   // Manche Sensoren senden im Stillstand nichts mehr, daher bleibt die 0 sichtbar, solange er verbunden ist.
-  if (latest.cad.value !== null && devices.cad.connected) {
-    latest.cad = { value: cadenceCalc.current(now), at: now };
+  const calc = cadenceSource();
+  if (latest.cad.value !== null && calc) {
+    latest.cad = { value: calc.current(now), at: now };
   }
-  show('power', '#m-power');
+  // Schweigt der Powermeter, sofort wieder die Watt vom Trainer zeigen.
+  const tp = latest.trainerPower;
+  if (!pmPowerActive(now) && powerFromPm && tp.value !== null && now - tp.at <= STALE_MS) {
+    latest.power = { ...tp };
+    powerFromPm = false;
+    powerAvg.reset();
+    powerAvg.add(tp.value, now);
+  }
+  // Angezeigte Watt: Mittel der letzten 3 s, solange frische Werte da sind.
+  const avgW = now - latest.power.at > STALE_MS ? null : powerAvg.average(now);
+  latest.powerShown = { value: avgW, at: now };
+  show('powerShown', '#m-power');
   show('hr', '#m-hr');
   show('cad', '#m-cad');
   show('speed', '#m-speed', (v) => `${v.toFixed(1)} km/h`);
   if (ride) {
-    show('power', '#r-power');
+    show('powerShown', '#r-power');
     show('hr', '#r-hr');
     show('cad', '#r-cad');
     // Kadenz-Kachel markieren, wenn die Trittfrequenz deutlich außerhalb des Ziels liegt.
@@ -198,6 +242,13 @@ $('#ftp-form').addEventListener('submit', (e) => {
 // ---------- Workout-Liste ----------
 
 let workouts = [];
+let repoWorkouts = [];
+let repoLoaded = false;
+let ownWorkouts = []; // selbst geöffnete .zwo-Dateien
+let plannedWorkouts = [];
+let plannedBad = [];
+let plannedPlanError = false;
+let plannedState = 'laden'; // laden | none | granted | prompt | denied | error
 
 async function loadWorkouts() {
   try {
@@ -212,12 +263,126 @@ async function loadWorkouts() {
         return null;
       }
     }));
-    workouts = sortByPlan(loaded.filter(Boolean));
+    repoWorkouts = loaded.filter(Boolean);
   } catch (err) {
     log('Workouts', `Liste konnte nicht geladen werden: ${err.message}`);
   }
-  renderWorkoutList();
+  repoLoaded = true;
+  combineWorkouts();
 }
+
+// Geplante Workouts aus dem Ordner „Geplant“ (dort legt der Planungs-Chat sie ab).
+// Jeder Aufruf liest neu; nur das Ergebnis des letzten Aufrufs für den aktuellen Ordner zählt.
+let plannedGen = 0;
+const baseName = (v) => String(v).trim().split(/[\\/]/).pop().toLowerCase();
+
+async function loadPlanned(ask = false) {
+  const gen = ++plannedGen;
+  const token = folder.folderToken();
+  let state;
+  let list = [];
+  let bad = [];
+  let planError = false;
+  try {
+    const res = await folder.readPlanned({ ask });
+    state = res.permission;
+    bad = res.bad.map((b) => b.name);
+    for (const b of res.bad) log('Workouts', `${b.name} im Ordner „Geplant“ konnte nicht gelesen werden: ${b.error.message}`);
+    if (res.planError) {
+      planError = true;
+      log('Workouts', `plan.json im Ordner ist fehlerhaft: ${res.planError.message}`);
+    }
+    const entries = new Map();
+    for (const e of (res.plan || []).map(normalizeEntry).filter(Boolean)) entries.set(baseName(e.datei), e);
+    const used = new Set();
+    for (const f of res.files) {
+      try {
+        const key = baseName(f.name);
+        const entry = entries.get(key);
+        if (entry) used.add(key);
+        list.push({ ...parseZwo(f.text), datum: entry ? entry.datum : null, briefing: entry ? entry.briefing : null, planned: true });
+      } catch (err) {
+        bad.push(f.name);
+        log('Workouts', `${f.name} im Ordner „Geplant“ konnte nicht gelesen werden: ${err.message}`);
+      }
+    }
+    for (const key of entries.keys()) if (!used.has(key)) log('Workouts', `plan.json nennt ${key}, die Datei fehlt im Ordner „Geplant“`);
+  } catch (err) {
+    state = 'error';
+    list = [];
+    log('Workouts', `Ordner „Geplant“ konnte nicht gelesen werden: ${err.message}`);
+  }
+  // Inzwischen neu gestartet, Ordner gewechselt oder abgeschaltet: dieses Ergebnis verwerfen.
+  if (gen !== plannedGen || token !== folder.folderToken()) return;
+  plannedState = state;
+  plannedWorkouts = list;
+  plannedBad = bad;
+  plannedPlanError = planError;
+  combineWorkouts();
+}
+
+function resetPlanned() {
+  plannedGen++;
+  plannedWorkouts = [];
+  plannedBad = [];
+  plannedPlanError = false;
+  plannedState = 'none';
+  combineWorkouts();
+}
+
+// Geplante Workouts, die mehr als eine Woche zurückliegen, ausblenden (die Dateien bleiben im Ordner).
+function visiblePlanned() {
+  const now = new Date();
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+  return plannedWorkouts.filter((w) => {
+    const d = parseIsoDate(w.datum);
+    return !d || d >= cutoff;
+  });
+}
+
+function combineWorkouts() {
+  // Geplante zuerst, damit sie bei gleichem Datum vor den Beispiel-Workouts stehen.
+  workouts = [...ownWorkouts, ...sortByPlan([...visiblePlanned(), ...repoWorkouts])];
+  // Erst anzeigen, wenn die Beispiel-Workouts da sind, sonst blitzt „Keine Workouts gefunden“ auf.
+  if (repoLoaded) renderWorkoutList();
+  renderPlannedStatus();
+}
+
+function renderPlannedStatus() {
+  const box = $('#planned-status');
+  const btn = $('#planned-allow');
+  const name = folder.folderName();
+  btn.hidden = true;
+  if (!folder.supported()) {
+    box.textContent = 'Geplante Workouts aus dem Ordner gehen nur in Chrome oder Edge.';
+  } else if (plannedState === 'laden') {
+    box.textContent = '';
+  } else if (!name) {
+    box.textContent = 'Geplante Workouts aus deinem Planungs-Chat erscheinen hier automatisch, sobald unten ein „Ordner für Claude“ gewählt ist.';
+  } else if (plannedState === 'granted') {
+    const n = visiblePlanned().length;
+    let text = n
+      ? `${n === 1 ? 'Ein geplantes Workout' : `${n} geplante Workouts`} aus dem Ordner „${name}\\${folder.PLAN_DIR}“.`
+      : `Noch keine geplanten Workouts im Ordner „${name}\\${folder.PLAN_DIR}“.`;
+    if (plannedBad.length) text += ` Nicht lesbar: ${plannedBad.join(', ')}.`;
+    if (plannedPlanError) text += ' Die Datei plan.json ist fehlerhaft, darum fehlen Datum und Briefing.';
+    box.textContent = text;
+  } else if (plannedState === 'denied') {
+    box.textContent = 'Chrome hat den Zugriff auf den Ordner gesperrt. Bitte unten den Ordner neu wählen.';
+  } else if (plannedState === 'error') {
+    box.textContent = 'Der Ordner mit den geplanten Workouts konnte nicht gelesen werden. Ist er noch da?';
+  } else {
+    box.textContent = 'Chrome braucht deine Erlaubnis, um die geplanten Workouts aus dem Ordner zu lesen.';
+    btn.hidden = false;
+  }
+}
+
+$('#planned-allow').addEventListener('click', () => loadPlanned(true).then(() => syncFolder()));
+
+// Kommst du zur App zurück (z. B. nachdem der Planungs-Chat neue Workouts abgelegt hat), neu einlesen.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !ride && folder.folderName()) loadPlanned();
+});
 
 function zoneColor(pct) {
   return powerZone(pct * ftp, ftp).color;
@@ -338,8 +503,8 @@ $('#zwo-file').addEventListener('change', async (e) => {
   if (!file) return;
   try {
     const w = parseZwo(await file.text());
-    workouts.unshift(w);
-    renderWorkoutList();
+    ownWorkouts.unshift(w);
+    combineWorkouts();
     log('Workouts', `Datei geladen: ${file.name}`);
   } catch (err) {
     alert(`Die Datei konnte nicht gelesen werden: ${err.message}`);
@@ -362,9 +527,7 @@ function loadWorldSettings() {
   const d = { on: true, routeId: 'alpenpass', quality: 'hoch', riderKg: DEFAULT_RIDER_KG, bikeKg: DEFAULT_BIKE_KG };
   try {
     const s = JSON.parse(localStorage.getItem(WORLD_KEY) || '{}');
-    // Vor der 3D-Welt hieß die schonende einfache Welt „niedrig“.
-    if (!s.v && s.quality === 'niedrig') s.quality = 'einfach-niedrig';
-    return { ...d, ...s, v: 2 };
+    return { ...d, ...s };
   } catch {
     return d;
   }
@@ -391,11 +554,6 @@ let worldSettings = loadWorldSettings();
 let gpxSrc = loadGpx();
 const world = new World({
   canvas: $('#w-canvas'),
-  canvas3d: $('#w-canvas3d'),
-  onFallback: () => {
-    log('Fahrwelt', '3D nicht möglich, einfache Welt wird gezeigt');
-    setWorldStatus('Dein Browser konnte die 3D-Welt nicht anzeigen, darum läuft die einfache Welt. Ist in Chrome unter Einstellungen → System die Grafikbeschleunigung an?');
-  },
   mapCanvas: $('#w-map'),
   elevCanvas: $('#w-elevc'),
   els: { speed: $('#w-speed'), grade: $('#w-grade'), elev: $('#w-elev'), dist: $('#w-dist'), route: $('#w-route') },
@@ -560,6 +718,72 @@ $('#r-sound').addEventListener('click', () => {
 });
 renderSoundButton();
 
+// ---------- Automatisch weiter nach Pause ----------
+
+const AUTO_KEY = 'trainerApp.autoResume';
+let autoResumeOn = true;
+try { autoResumeOn = localStorage.getItem(AUTO_KEY) !== 'aus'; } catch { /* Voreinstellung: an */ }
+const autoResume = new AutoResume();
+let autoResumeWaitS = null;
+
+function renderAutoButton() {
+  const b = $('#r-auto');
+  b.textContent = autoResumeOn ? 'Auto-Weiter: an' : 'Auto-Weiter: aus';
+  b.setAttribute('aria-pressed', String(autoResumeOn));
+}
+
+$('#r-auto').addEventListener('click', () => {
+  autoResumeOn = !autoResumeOn;
+  try { localStorage.setItem(AUTO_KEY, autoResumeOn ? 'an' : 'aus'); } catch { /* egal */ }
+  autoResume.reset();
+  autoResumeWaitS = null;
+  renderAutoButton();
+  renderRide();
+});
+renderAutoButton();
+
+// ---------- Watt-Quelle ----------
+
+const powerSourceSel = $('#power-source');
+powerSourceSel.value = powerSource;
+powerSourceSel.addEventListener('change', () => {
+  powerSource = powerSourceSel.value === 'pm' ? 'pm' : 'trainer';
+  try { localStorage.setItem(POWER_SOURCE_KEY, powerSource); } catch { /* egal */ }
+  log('Powermeter', `Watt-Anzeige jetzt vom ${powerSource === 'pm' ? 'Powermeter' : 'Trainer'}`);
+  // Sofort auf die neue Quelle wechseln, nicht 3 s alte Werte mitteln.
+  const src = powerSource === 'pm' ? latest.pmPower : latest.trainerPower;
+  powerAvg.reset();
+  if (src.value !== null) setMetric('power', src.value);
+  powerFromPm = powerSource === 'pm' && src.value !== null;
+});
+
+function ridePaused() {
+  if (!ride) return false;
+  if (ride.player) return ride.player.state === 'pause';
+  return ride.freeStartedAt === null && ride.freeElapsedMs > 0;
+}
+
+// Für Auto-Weiter strenger als STALE_MS: Ein alter Wert soll nicht als „wird getreten“ zählen.
+const AUTO_FRESH_MS = 2000;
+function freshValue(key, now) {
+  const m = latest[key];
+  return m.value === null || now - m.at > AUTO_FRESH_MS ? null : m.value;
+}
+
+// Läuft alle 250 ms: Wird in der Pause wieder ein paar Sekunden getreten, geht es von selbst weiter.
+function checkAutoResume() {
+  autoResumeWaitS = null;
+  if (!autoResumeOn || !ridePaused()) return;
+  const now = Date.now();
+  const cad = cadenceSource() ? freshValue('cad', now) : null;
+  const r = autoResume.update(now, { cad, power: freshValue('power', now) });
+  autoResumeWaitS = r.waitS;
+  if (r.resume) {
+    log('Workout', 'Automatisch weiter (es wird wieder getreten)');
+    startOrPause();
+  }
+}
+
 // Ansage beim Wechsel, z. B. „Intervall 2 von 5. 213 Watt. Kadenz 90 bis 100.“
 function announce(st) {
   const s = st.segment;
@@ -610,7 +834,7 @@ function openRide(workout) {
   };
   if (!workout) erg.setTarget(Math.round(ftp * 0.55));
   // Ordner-Freigabe jetzt im Klick holen, beim automatischen Speichern am Ende geht das nicht mehr.
-  folder.permission(true).then(() => renderFolder()).catch(() => {});
+  folder.permission(true).then(() => Promise.all([renderFolder(), loadPlanned()])).catch(() => {});
   $('#setup-screen').hidden = true;
   $('#ride-screen').hidden = false;
   $('#r-name').textContent = workout ? workout.name : 'Freie Fahrt';
@@ -641,6 +865,7 @@ async function closeRide() {
   $('#r-preview').hidden = true;
   previewKey = null;
   updateWakeLock();
+  if (folder.folderName()) loadPlanned(); // während der Fahrt abgelegte Workouts zeigen
 }
 
 function buildProfile() {
@@ -725,6 +950,7 @@ function finishRide() {
 }
 
 setInterval(() => {
+  checkAutoResume();
   tickRide();
   recordTick();
   playCues();
@@ -743,11 +969,15 @@ function renderRide() {
   const now = Date.now();
   const screen = $('#ride-screen');
 
-  for (const [key, id] of [['trainer', '#dd-trainer'], ['hr', '#dd-hr'], ['cad', '#dd-cad']]) {
+  for (const [key, id] of [['trainer', '#dd-trainer'], ['hr', '#dd-hr'], ['cad', '#dd-cad'], ['pm', '#dd-pm']]) {
     const dev = devices[key];
-    $(id).classList.toggle('on', dev.connected);
-    $(id).classList.toggle('warn', !dev.connected && dev.retrying);
+    // Kadenz gilt als da, wenn sie vom Kadenzsensor oder vom Powermeter kommt.
+    const on = key === 'cad' ? cadenceSource() !== null && latest.cad.value !== null : dev.connected;
+    $(id).classList.toggle('on', on);
+    $(id).classList.toggle('warn', !on && dev.retrying);
   }
+  // Den Powermeter-Punkt nur zeigen, wenn einer gewählt wurde.
+  $('#dd-pm').hidden = !devices.pm.device;
 
   let target = null;
   let segLabel;
@@ -828,7 +1058,11 @@ function renderRide() {
   else if (ride.saveWarn && state === 'läuft') setAlert('Zwischenspeichern klappt gerade nicht. Die Fahrt wird eventuell nicht gespeichert.');
   else if (state === 'läuft' && target !== null && !control.ready) setAlert('Trainer nicht verbunden: Das Watt-Ziel wird gerade nicht an den Trainer geschickt.');
   else if (state === 'läuft' && target !== null && control.ready && !ergSupported) setAlert('Dieser Trainer meldet keinen ERG-Modus.');
-  else setAlert('');
+  else if (ridePaused() && autoResumeOn) {
+    setAlert(autoResumeWaitS
+      ? `Weiter in ${autoResumeWaitS} s …`
+      : (autoResume.armed ? 'Pause. Einfach wieder treten, nach 3 Sekunden geht es weiter.' : 'Pause. Kurz aufhören zu treten, dann geht es beim Antreten von selbst weiter.'), 'info');
+  } else setAlert('');
 }
 
 // ---------- Aufzeichnung ----------
@@ -1125,6 +1359,7 @@ async function chooseFolder() {
   }
   log('Ordner', `Gewählt: ${folder.folderName()}`);
   syncFolder(true);
+  loadPlanned();
 }
 
 $('#folder-choose').addEventListener('click', chooseFolder);
@@ -1133,17 +1368,19 @@ $('#folder-sync').addEventListener('click', async () => {
   // Erlaubnis sofort im Klick holen, bevor irgendetwas anderes wartet.
   await folder.permission(true).catch(() => {});
   syncFolder(true);
+  loadPlanned();
 });
 $('#folder-forget').addEventListener('click', async () => {
   if (!confirm('Fahrten nicht mehr in den Ordner speichern? Die Dateien, die schon dort liegen, bleiben.')) return;
   await folder.forget().catch(() => {});
   await renderFolder('Es wird nicht mehr in einen Ordner gespeichert.');
+  resetPlanned();
 });
 
 folder.load()
   .catch(() => null)
   .then(() => renderFolder())
-  .then(() => syncFolder());
+  .then(() => Promise.all([syncFolder(), loadPlanned()]));
 
 // ---------- Strava ----------
 
@@ -1308,6 +1545,7 @@ async function startOrPause() {
       announce(p.status(now));
     } else if (p.state === 'läuft') {
       p.pause(now);
+      autoResume.reset();
       if (erg.on && !erg.paused) await erg.togglePause();
     } else if (p.state === 'pause') {
       p.resume(now);
@@ -1323,6 +1561,7 @@ async function startOrPause() {
   } else {
     ride.freeElapsedMs += now - ride.freeStartedAt;
     ride.freeStartedAt = null;
+    autoResume.reset();
     if (erg.on && !erg.paused) await erg.togglePause();
   }
   renderRide();
@@ -1494,7 +1733,13 @@ const devices = {
       await dev.subscribe(ftms, 0x2ad2, (dv) => {
         const d = parseIndoorBikeData(dv);
         log('Trainer', `Daten ${toHex(dv)} → ${JSON.stringify(d)}`);
-        if (d.power !== undefined) setMetric('power', d.power);
+        if (d.power !== undefined) {
+          setMetric('trainerPower', d.power);
+          if (!pmPowerActive()) {
+            setMetric('power', d.power);
+            powerFromPm = false;
+          }
+        }
         if (d.speedKmh !== undefined) setMetric('speed', d.speedKmh);
         if (d.cadence !== undefined) setMetric('trainerCad', d.cadence);
         // Bluetooth-Pakete kommen auch in verdeckten Tabs zuverlässig, Timer werden dort gedrosselt:
@@ -1562,6 +1807,41 @@ const devices = {
       });
     },
   }, { log, onStatus: statusHandler('#dev-cad', 'Kadenzsensor verbinden') }),
+
+  pm: new BleDevice({
+    label: 'Powermeter',
+    service: 0x1818, // Cycling Power Service, z. B. Quarq
+    optionalServices: [0x180a, 0x180f],
+    async setup(server, dev) {
+      const svc = await server.getPrimaryService(0x1818);
+      await logBattery(server, 'Powermeter');
+      const info = await readDeviceInfo(server);
+      if (info) log('Powermeter', `Geräteinfo: ${JSON.stringify(info)}`);
+      pmCadenceCalc.reset();
+      let noCrankWarned = false;
+      await dev.subscribe(svc, 0x2a63, (dv) => {
+        const d = parseCyclingPower(dv);
+        const now = Date.now();
+        log('Powermeter', `Daten ${toHex(dv)} → ${JSON.stringify(d)}`);
+        pmPowerAt = now;
+        setMetric('pmPower', Math.max(0, d.power));
+        if (powerSource === 'pm') {
+          setMetric('power', Math.max(0, d.power));
+          powerFromPm = true;
+        }
+        if (d.crankRevs !== undefined) {
+          const rpm = pmCadenceCalc.update(d.crankRevs, d.crankTime, now);
+          // Ein eigener Kadenzsensor hat Vorrang.
+          if (!devices.cad.connected) setMetric('cad', rpm);
+        } else if (!noCrankWarned) {
+          noCrankWarned = true;
+          log('Powermeter', 'Keine Kurbeldaten im Paket, Kadenz kommt nicht vom Powermeter.');
+        }
+        tickRide();
+        recordTick();
+      });
+    },
+  }, { log, onStatus: statusHandler('#dev-pm', 'Powermeter verbinden') }),
 };
 
 async function logBattery(server, label) {
