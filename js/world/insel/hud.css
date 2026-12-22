@@ -1,0 +1,64 @@
+/* Anzeige über der Insel-Fahrwelt. Alle Größen hängen an der Breite der Bühne. */
+.ih { position: absolute; inset: 0; container-type: size; pointer-events: none; color: #fff; font-family: "Barlow Condensed", "Arial Narrow", Arial, sans-serif; font-variant-numeric: tabular-nums; }
+.ih * { box-sizing: border-box; margin: 0; }
+.ih-in { position: absolute; inset: 0; font-size: clamp(9.5px, min(1.28cqw, 2.3cqh), 26px); line-height: 1.1; }
+/* linke und rechte Spalte */
+.ih-l0, .ih-r0 { position: absolute; top: 1em; display: grid; gap: 0.6em; }
+.ih-l0 { left: 1em; width: 15em; }
+.ih-r0 { right: 1em; width: 17em; }
+.ih-p { position: relative; background: rgba(14, 24, 36, 0.72); border-radius: 0.6em; }
+.ih small, .ih-l { font-size: 0.95em; font-weight: 500; color: #c3d0dc; }
+
+.ih-pow { overflow: hidden; }
+.ih-w { display: flex; align-items: baseline; justify-content: center; gap: 0.12em; padding: 0.06em 0.2em 0; background: var(--z, #7c8794); font-weight: 700; font-size: 4.3em; line-height: 1; text-shadow: 0 0.03em 0.08em rgba(0, 0, 0, 0.45); transition: background-color 0.4s; }
+.ih-w span { font-size: 0.42em; font-weight: 600; }
+.ih-z { background: var(--z, #7c8794); text-align: center; font-weight: 600; padding-bottom: 0.35em; text-shadow: 0 0 0.25em rgba(0, 0, 0, 0.55); transition: background-color 0.4s; }
+.ih-3 { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; padding: 0.45em 0.3em 0.5em; }
+.ih-3 b { display: block; font-size: 1.85em; font-weight: 700; line-height: 1; }
+
+.ih-steps { padding: 0.35em; font-size: 1em; }
+.ih-steps div { display: grid; grid-template-columns: 0.4em 1fr auto; gap: 0.5em; align-items: center; padding: 0.24em 0.4em; border-radius: 0.35em; font-size: 1.12em; font-weight: 500; }
+.ih-steps i { width: 0.4em; height: 1em; border-radius: 0.15em; background: var(--c); }
+.ih-steps .done { color: #93a3b2; }
+.ih-steps .now { background: #fff; color: #101a26; font-weight: 700; }
+
+.ih-top { position: absolute; left: 50%; top: 1em; transform: translateX(-50%); width: 31em; }
+.ih-4 { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr; text-align: center; padding: 0.4em 0.6em 0.45em; }
+.ih-4 b { display: block; font-size: 2.25em; font-weight: 700; line-height: 1; }
+.ih-tgt { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 1em; padding: 0.4em 0.9em 0.55em; border-top: 1px solid rgba(255, 255, 255, 0.16); font-size: 1em; }
+.ih-tgt b { font-size: 1.6em; font-weight: 700; }
+.ih-bar { grid-column: 1 / -1; height: 0.45em; border-radius: 0.3em; background: rgba(255, 255, 255, 0.2); overflow: hidden; margin-top: 0.3em; }
+.ih-bar i { display: block; height: 100%; background: var(--t, #22c55e); transform-origin: 0 50%; }
+
+.ih-map { overflow: hidden; }
+.ih-map canvas { display: block; width: 100%; }
+.ih-m { height: 9.6em; }
+.ih-e { height: 3.4em; }
+.ih-g { position: absolute; right: 0.4em; top: 0.35em; padding: 0.05em 0.35em 0.1em; border-radius: 0.25em; background: var(--g, #22a05a); font-size: 1.7em; font-weight: 700; }
+.ih-n { padding: 0.35em 0.7em 0.45em; font-size: 1.05em; font-weight: 600; text-align: center; min-height: 1.95em; }
+
+.ih-rid { padding: 0.35em; }
+.ih-rid .ih-l { display: block; padding: 0.1em 0.45em 0.3em; font-size: 0.95em; font-weight: 500; }
+.ih-rid div { display: grid; grid-template-columns: 1fr 3.4em 4.6em; gap: 0.3em; padding: 0.2em 0.45em; border-radius: 0.35em; font-size: 1.1em; font-weight: 500; white-space: nowrap; }
+.ih-rid div > :not(:first-child) { text-align: right; }
+.ih-rid .me { background: #ff5a1f; font-weight: 700; }
+
+.ih-gr { position: absolute; left: 1em; bottom: 1em; width: 25em; height: 4.4em; overflow: hidden; }
+.ih-gr canvas { display: block; width: 100%; height: 100%; }
+
+@container (max-width: 860px) {
+  .ih-in { font-size: clamp(10px, min(1.75cqw, 2.4cqh), 14px); }
+  .ih-steps, .ih-rid { display: none; }
+  .ih-l0 { width: 13em; }
+  .ih-r0 { width: 14em; }
+  .ih-top { width: 24em; }
+}
+@container (max-width: 560px) {
+  .ih-in { font-size: clamp(9px, 2.75cqw, 14px); }
+  .ih-l0 { width: 14.5em; top: 8.2em; }
+  .ih-r0 { width: 16em; top: 8.2em; }
+  .ih-top { left: 1em; right: 1em; width: auto; transform: none; top: 0.7em; }
+  .ih-4 { padding-block: 0.25em; }
+  .ih-gr { width: 20em; height: 3.4em; }
+}
+@container (max-height: 330px) { .ih-gr, .ih-tgt { display: none; } }
