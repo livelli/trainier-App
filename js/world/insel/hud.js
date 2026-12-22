@@ -22,7 +22,7 @@ export class Hud {
       <div class="ih-p ih-steps"></div></div>
       <div class="ih-p ih-top"><div class="ih-4"><div><b data-k="kmh"></b><small>km/h</small></div><div><b data-k="km"></b><small>km</small></div><div><b data-k="hm"></b><small>Höhenmeter</small></div><div><b data-k="t"></b><small>Fahrzeit</small></div></div>
         <div class="ih-tgt"><b data-k="goal"></b><b data-k="left"></b><div class="ih-bar"><i></i></div></div></div>
-      <div class="ih-r0"><div class="ih-p ih-map"><canvas class="ih-m"></canvas><div class="ih-g" data-k="grade"></div><canvas class="ih-e"></canvas><div class="ih-n" data-k="next"></div></div>
+      <div class="ih-r0"><div class="ih-p ih-map"><canvas class="ih-m"></canvas><canvas class="ih-e"></canvas><div class="ih-n"><b class="ih-g" data-k="grade"></b><span data-k="next"></span></div></div>
       <div class="ih-p ih-rid"></div></div>
       <div class="ih-p ih-gr"><canvas></canvas></div></div>`;
     host.append(this.root);

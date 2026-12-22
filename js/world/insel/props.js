@@ -265,13 +265,13 @@ export function buildProps(scene, T, H, D, { shadows }) {
   for (let d = start - 110; d < start + 60; d += 2.6) {
     for (const s of [-1, 1]) {
       const m = along(T, d, s * 4.75);
-      ban.box(m, 0, 0.12, 0, 0.04, 0.98, 2.5, Math.floor(d / 26) % 2 ? '#ff5a1f' : '#17202a');
+      ban.box(m, 0, 0.12, 0, 0.04, 0.98, 2.5, Math.floor(d / 26) % 2 ? '#ff5a1f' : '#f4f6f8');
       ban.box(m, 0, 0, 0, 0.5, 0.05, 0.06, '#c9ced4');
-      if (Math.floor(d / 2.6) % 3 === 0) brands.push([d, s, Math.floor(d / 26) % 2]);
+      brands.push([d, s, Math.floor(d / 26) % 2]);
     }
   }
   put(ban);
-  for (const [k, bg, fg] of [[1, '#ff5a1f', '#ffffff'], [0, '#17202a', '#ff7a3d']]) {
+  for (const [k, bg, fg] of [[1, '#ff5a1f', '#ffffff'], [0, '#f4f6f8', '#e8480f']]) {
     const tex = textTexture('TRAINIER', bg, fg, 512, 128);
     const g = new THREE.PlaneGeometry(2.4, 0.86);
     const list = brands.filter((q) => (q[2] ? 1 : 0) === k);
@@ -391,11 +391,11 @@ export function buildProps(scene, T, H, D, { shadows }) {
       if (Math.abs(k) < 0.013) continue;
       const s = k > 0 ? -1 : 1;
       const m = onRoad(T, i * T.step, s * 6.1);
-      b.box(m, 0, 0, 0, 0.08, 1.2, 0.08, '#59626b');
+      b.box(m, 0, 0, 0, 0.08, 0.95, 0.08, '#59626b');
       b.box(m, 0, 0.9, 0, 0.9, 0.9, 0.05, '#d9202f');
-      const t = new THREE.Matrix4().makeRotationZ(Math.PI / 4).setPosition(-s * 0.02, 1.35, 0.0);
+      const t = new THREE.Matrix4().makeRotationZ(Math.PI / 4).setPosition(s * 0.08, 1.35, 0.0);
       b.add(BOX, t.clone().scale(V(0.42, 0.42, 0.08)).premultiply(m), '#ffffff');
-      b.add(BOX, new THREE.Matrix4().makeRotationZ(Math.PI / 4).setPosition(s * 0.16, 1.35, 0).scale(V(0.42, 0.42, 0.1)).premultiply(m), '#d9202f');
+      b.add(BOX, new THREE.Matrix4().makeRotationZ(Math.PI / 4).setPosition(-s * 0.1, 1.35, 0).scale(V(0.42, 0.42, 0.1)).premultiply(m), '#d9202f');
     }
     put(b);
     const n = Math.floor(T.length / 1000);

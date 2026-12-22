@@ -11,9 +11,9 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const { SIZE, GRID, CELL } = TR;
 
 export const QUALITY = {
-  hoch: { ratio: 1.5, shadows: true, shadowMap: 2048, near: 100, tufts: 330, bots: 11, aniso: 8, msaa: true },
-  mittel: { ratio: 1, shadows: true, shadowMap: 1536, near: 70, tufts: 190, bots: 8, aniso: 4, msaa: true },
-  niedrig: { ratio: 0.8, shadows: false, shadowMap: 0, near: 48, tufts: 90, bots: 5, aniso: 2, msaa: false },
+  hoch: { ratio: 1.5, shadows: true, shadowMap: 2048, near: 80, tufts: 330, bots: 11, aniso: 8, msaa: true },
+  mittel: { ratio: 1, shadows: true, shadowMap: 1536, near: 60, tufts: 190, bots: 8, aniso: 4, msaa: true },
+  niedrig: { ratio: 0.8, shadows: false, shadowMap: 0, near: 44, tufts: 90, bots: 5, aniso: 2, msaa: false },
 };
 
 /** Vier Stimmungen. Winkel in Grad: el = Sonnenhöhe, az = Himmelsrichtung. */
@@ -108,6 +108,7 @@ export class Island {
     this.surf = TR.buildSurface(H, D);
     step(); await tick();
     this.trees = TR.plantTrees(this.T, H, D, this.surf.A);
+    this.trees = this.clearArches(this.trees);
     step(); await tick();
     if (this.disposed) return;
     const s = this.scene;
@@ -134,6 +135,20 @@ export class Island {
     this.makeBlobs();
     this.setLook(this.lookId);
     step();
+  }
+
+  /** Vor Start, Sprint und Bergwertung keine Bäume, die den Torbogen verdecken. */
+  clearArches(trees) {
+    const { T } = this;
+    const start = T.step * TR.nearestIndex(T, 10, 1040);
+    const spots = [];
+    for (const a of [start, start + 940, T.y.indexOf(Math.max(...T.y)) * T.step]) for (let d = a - 70; d <= a + 6; d += 6) spots.push(TR.sample(T, d));
+    const out = [];
+    for (let o = 0; o < trees.length; o += 7) {
+      if (spots.some((p) => Math.hypot(p.x - trees[o], p.z - trees[o + 2]) < 14)) continue;
+      for (let k = 0; k < 7; k++) out.push(trees[o + k]);
+    }
+    return Float32Array.from(out);
   }
 
   // ---------- Himmel ----------
@@ -446,16 +461,52 @@ export class Island {
     }
   }
 
-  /** Andere Fahrer bewegen. Sie bleiben in deiner Nähe, wie in einer Gruppe. */
-  moveBots(dt, d, v) {
+  /** Höchstes Tempo (m/s), um die nächsten Kurven noch zu schaffen, wenn man rechtzeitig bremst. */
+  curveLimit(d) {
     const { T } = this;
+    let best = 25;
+    for (let a = 0; a < 110; a += 4) {
+      const k = Math.abs(TR.sample(T, d + a).curv);
+      if (k > 0.002) best = Math.min(best, Math.sqrt(5.5 / k + 2 * 2.5 * a));
+    }
+    return best;
+  }
+
+  /** Seitliche Lage der Computerfahrer: nebeneinander statt ineinander. */
+  spread(dt, side) {
+    const lane = this.bots.filter((b) => !b.oncoming);
+    for (const b of lane) {
+      b.s ??= b.side;
+      let want = b.side;
+      b.block = null;
+      const near = [{ rel: 0, s: side, me: true }, ...lane.filter((o) => o !== b && o.s !== undefined)].filter((o) => Math.abs(o.rel - b.rel) < 8);
+      const free = (x) => near.every((o) => Math.abs(o.s - x) >= 0.85);
+      if (!free(want)) {
+        const c = [0.45, 0.75, 2.45, 2.75, 3.3, 1.6].filter(free).sort((p, q) => Math.abs(p - b.s) - Math.abs(q - b.s));
+        if (c.length) [want] = c;
+      }
+      const stepS = Math.max(-1.3 * dt, Math.min(1.3 * dt, want - b.s));
+      // nicht seitlich in jemanden hineinfahren, der gerade daneben ist
+      if (near.every((o) => Math.abs(o.rel - b.rel) > 2.3 || Math.abs(o.s - b.s - stepS) >= 0.7 || Math.abs(o.s - b.s - stepS) >= Math.abs(o.s - b.s))) b.s += stepS;
+      for (const o of near) if (o.rel > b.rel && o.rel - b.rel < 3.2 && Math.abs(o.s - b.s) < 0.7) b.block = o;
+    }
+  }
+
+  /** Andere Fahrer bewegen. Sie bleiben in deiner Nähe, wie in einer Gruppe. */
+  moveBots(dt, d, v, side) {
+    const { T } = this;
+    this.spread(dt, side);
     for (const b of this.bots) {
       b.w += dt;
       const goal = v * b.f + 0.5 * Math.sin(b.w * 0.13 + b.f * 40);
-      const sp = b.oncoming ? Math.max(7, 9.5) : Math.max(0, goal);
+      let sp = b.oncoming ? 9.5 : Math.max(0, goal);
+      if (b.block) { // Vordermann: dahinter bleiben
+        const gap = b.block.rel - b.rel;
+        sp = Math.max(0, Math.min(sp, (b.block.me ? v : b.block.speed ?? v) + (gap - 2.4) * 0.8));
+      }
       b.rel += (b.oncoming ? -sp - v : sp - v) * dt;
       if (b.oncoming) { if (b.rel < -60) b.rel = 260 + Math.random() * 260; } else if (b.rel > 190) b.f = 0.93 + Math.random() * 0.05; else if (b.rel < -60) b.f = 1.02 + Math.random() * 0.06;
-      const p = TR.sample(T, d + b.rel, b.side);
+      const p = TR.sample(T, d + b.rel, b.oncoming ? b.side : b.s);
       const dir = b.oncoming ? -1 : 1;
       const far = Math.abs(b.rel) > 210;
       b.c.root.visible = !far && b.rel > -14;
@@ -535,14 +586,15 @@ export class Island {
     if (p.fps < 27 && p.level < 4) {
       p.level++;
       p.wait = 1;
-      this.setEase({ scale: [1, 0.82, 0.68, 0.6, 0.5][p.level], shadows: p.level < 3 });
+      this.setEase({ scale: [1, 0.82, 0.68, 0.6, 0.5][p.level], shadows: p.level < 3, near: p.level < 2 ? 1 : 0.7 });
     }
     return p;
   }
 
   /** Sparsamer zeichnen, wenn der Laptop nicht nachkommt. */
-  setEase({ scale = 1, shadows = true }) {
+  setEase({ scale = 1, shadows = true, near = 1 }) {
     this.scale = scale;
+    this.flora.setNear(this.q.near * near);
     if (this.q.shadows) this.sun.castShadow = shadows;
     this.w = 0;
   }
@@ -575,7 +627,7 @@ export class Island {
     me.rotation.y = Math.atan2(p.tx, p.tz);
     const lean = Math.atan((speed * speed * p.curv) / 9.81) * 0.8;
     this.me.update(dt, this.time, { speed, cadence, grade: p.grade, lean, stand: p.grade > 0.065 && cadence > 0 && Math.sin(this.time * 0.16) > 0.55 ? 1 : 0 });
-    this.moveBots(dt, d, speed);
+    this.moveBots(dt, d, speed, side);
     this.moveBlobs();
     this.moveCamera(d, side, dt, snap);
     const cam = this.camera.position;
@@ -622,7 +674,7 @@ export class Island {
       weit: { back: 9.5, up: 4.1, off: 0.0, look: 14, lu: 0.6 },
       seite: { back: -0.4, up: 1.15, off: 3.3, look: 0.35, lu: 0.95 },
       vorne: { back: -5.2, up: 1.45, off: -0.9, look: -1, lu: 1.0 },
-      drohne: { back: 24, up: 15, off: 9, look: 22, lu: 0 },
+      drohne: { back: 17, up: 10, off: 0, look: 16, lu: 0 },
     }[this.view];
     let pos;
     let tgt;

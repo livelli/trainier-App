@@ -18,6 +18,35 @@ const BAR = V(0, 0.945, 0.43);
 const PEDAL_X = 0.128;
 const HOOD = V(0.205, 0.985, 0.515);
 
+/** Radschuh: dunkle Sohle, farbige Ferse, Drehverschlüsse und Naht, aufgemalt nach der Ruhelage. */
+function shoeMaterial(data, kit) {
+  const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35 });
+  if (!data.shoe.boundingBox) data.shoe.computeBoundingBox();
+  const b = data.shoe.boundingBox;
+  const uni = { uLo: { value: b.min.clone() }, uHi: { value: b.max.clone() }, uAcc: { value: new THREE.Color(kit.jersey) }, uSo: { value: new THREE.Color(kit.sock) }, uX: { value: data.joints.footL.x } };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = `varying vec3 vRest;\n${sh.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
+    sh.fragmentShader = `varying vec3 vRest; uniform vec3 uLo, uHi, uAcc, uSo; uniform float uX;
+      float sm(float e, float x){ float w = fwidth(x) + 1e-4; return smoothstep(e - w, e + w, x); }
+      ${sh.fragmentShader}`
+      .replace('#include <color_fragment>', `
+        vec3 q = (vRest - uLo) / (uHi - uLo); // z: Ferse bis Spitze
+        float hy = vRest.y - uLo.y; // Höhe über der Sohle in Metern
+        vec3 c = vec3(0.86, 0.87, 0.89);
+        c = mix(c, uAcc, (1.0 - sm(0.25, q.z + hy * 0.9)));
+        c = mix(c, vec3(0.55, 0.57, 0.60), sm(0.835, q.z) * (1.0 - sm(0.85, q.z)));
+        float top = sm(0.05, hy);
+        float dx = abs(vRest.x) - uX;
+        for (int i = 0; i < 2; i++) { float d = length(vec2(dx - 0.012, (q.z - (0.50 + 0.17 * float(i))) * (uHi.z - uLo.z)));
+          c = mix(c, vec3(0.03), top * (1.0 - sm(0.0115, d))); c = mix(c, vec3(0.75), top * (1.0 - sm(0.006, d))); }
+        c = mix(c, uSo, sm(0.088 + 0.02 * (0.35 - q.z), hy) * (1.0 - sm(0.52, q.z)));
+        c = mix(c, vec3(0.022, 0.024, 0.03), 1.0 - sm(0.022, hy));
+        diffuseColor.rgb = c;`);
+  };
+  return m;
+}
+
 export async function loadBody(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Figur konnte nicht geladen werden (${res.status})`);
@@ -483,6 +512,8 @@ export class Cyclist {
     // Körper
     const kitM = kitMaterial(data, kit);
     this.mats.push(kitM);
+    const shoeM = shoeMaterial(data, kit);
+    this.mats.push(shoeM);
     this.bones = data.bones.map((n) => { const b = new THREE.Bone(); b.name = n; return b; });
     this.b = Object.fromEntries(this.bones.map((b) => [b.name, b]));
     const inv = data.bones.map((n) => new THREE.Matrix4().makeTranslation(data.joints[n].clone().negate()));
@@ -491,7 +522,7 @@ export class Cyclist {
     for (const b of this.bones) this.person.add(b);
     const skel = new THREE.Skeleton(this.bones, inv);
     this.skel = skel;
-    for (const [g, m] of [[data.body, kitM], [data.shoe, mat({ color: '#f3f4f6', roughness: 0.35 })]]) {
+    for (const [g, m] of [[data.body, kitM], [data.shoe, shoeM]]) {
       const mesh = new THREE.SkinnedMesh(g, m);
       mesh.bind(skel, new THREE.Matrix4());
       mesh.castShadow = shadows;

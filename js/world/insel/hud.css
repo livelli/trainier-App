@@ -34,8 +34,8 @@
 .ih-map canvas { display: block; width: 100%; }
 .ih-m { height: 9.6em; }
 .ih-e { height: 3.4em; }
-.ih-g { position: absolute; right: 0.4em; top: 0.35em; padding: 0.05em 0.35em 0.1em; border-radius: 0.25em; background: var(--g, #22a05a); font-size: 1.7em; font-weight: 700; }
-.ih-n { padding: 0.35em 0.7em 0.45em; font-size: 1.05em; font-weight: 600; text-align: center; min-height: 1.95em; }
+.ih-g { min-width: 2.7em; padding: 0.05em 0.3em 0.1em; border-radius: 0.25em; text-align: center; background: var(--g, #22a05a); font-size: 1.7em; font-weight: 700; }
+.ih-n { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.6em; padding: 0.35em 0.4em; font-size: 1.05em; font-weight: 600; }
 
 .ih-rid { padding: 0.35em; }
 .ih-rid .ih-l { display: block; padding: 0.1em 0.45em 0.3em; font-size: 0.95em; font-weight: 500; }
@@ -61,4 +61,4 @@
   .ih-4 { padding-block: 0.25em; }
   .ih-gr { width: 20em; height: 3.4em; }
 }
-@container (max-height: 330px) { .ih-gr, .ih-tgt { display: none; } }
+@container (max-height: 330px) { .ih-gr { display: none; } }

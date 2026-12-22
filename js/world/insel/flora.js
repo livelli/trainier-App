@@ -182,6 +182,13 @@ export class Flora {
 
   key(x, z) { return Math.floor(x / this.cellSize) * 4096 + Math.floor(z / this.cellSize); }
 
+  /** Umkreis (m), in dem Bäume voll ausgearbeitet gezeichnet werden. */
+  setNear(n) {
+    this.near = n;
+    this.uNear.value = n;
+    this.last = { x: 1e9, z: 1e9 };
+  }
+
   /** Nahe Bäume um den Punkt (x, z) neu zusammenstellen. */
   updateTrees(x, z, fx, fz) {
     if (Math.hypot(x - this.last.x, z - this.last.z) < 6 && fx * this.last.fx + fz * this.last.fz > 0.85) return;
