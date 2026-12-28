@@ -18,6 +18,14 @@ Hinter dem Fahrbildschirm kann eine gezeichnete Landschaft laufen (Einstellung �
 
 Ein Powermeter mit Bluetooth (Cycling Power Service, z. B. SRAM/Quarq) lässt sich als eigenes Gerät verbinden. Vorher die Kurbel drehen, damit er aufwacht, und darauf achten, dass er nicht gerade per Bluetooth mit einem Radcomputer verbunden ist. Er liefert die Kadenz, falls kein eigener Kadenzsensor verbunden ist. Woher Watt-Anzeige und Aufzeichnung kommen, wählt man beim Powermeter: Trainer (Voreinstellung) oder Powermeter. Den ERG-Modus regelt der Trainer immer mit seiner eigenen Messung, deshalb passt die Trainer-Anzeige zum Ziel; der Powermeter zeigt oft ein paar Prozent weniger. Sendet der Powermeter länger als 3 s nichts, gelten wieder die Watt vom Trainer.
 
+Mit verbundenem Powermeter zeigt die App beide Watt nebeneinander (Startseite und Fahranzeige, je 3-s-Mittel): „Trainer 202 · Quarq 186 W (−8 %)“. Aufgezeichnet werden dann zusätzlich beide Werte pro Sekunde (`pt` = Trainer, `pq` = Powermeter in der .json-Datei); unter „Deine Fahrten“ steht der Schnitt beider Quellen.
+
+## Verbindung verloren und Auto-Verbinden
+
+Bricht ein Sensor ab, versucht die App es zuerst schnell (1, 2, 4, 8 s), dann gut 10 Minuten lang alle 10 s. In der Fahranzeige wird der Punkt des Sensors gelb mit „neu verbinden“: Antippen (oder Taste V) verbindet sofort neu, ohne die Fahrt zu unterbrechen.
+
+Auto-Verbinden: Die App merkt sich pro Geräteart das zuletzt verbundene Gerät und verbindet es beim Öffnen selbst (abschaltbar). Das nutzt `navigator.bluetooth.getDevices()`; in Chrome muss man dafür einmalig unter chrome://flags „Use the new permissions backend for Web Bluetooth“ und „Experimental Web Platform features“ einschalten, Chrome neu starten und jedes Gerät noch einmal von Hand verbinden. Fehlt das, zeigt die App einen Hinweis.
+
 ## Fahren
 
 1. MyWhoosh, Zwift und OnelapFit auf allen Geräten schließen.

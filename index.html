@@ -58,6 +58,13 @@
   </section>
 
   <label class="option">
+    <input type="checkbox" id="auto-connect" checked>
+    Beim Öffnen automatisch mit den zuletzt benutzten Geräten verbinden
+  </label>
+  <p class="sub">Der D100 erlaubt nur eine Verbindung: Solange diese Seite offen ist und den Trainer sucht, kommt MyWhoosh nicht an ihn heran. Dann hier „Abbrechen“ klicken oder die Seite schließen.</p>
+  <p class="sub auto-hint" id="auto-hint" hidden></p>
+
+  <label class="option">
     <input type="checkbox" id="show-all">
     Alle Bluetooth-Geräte in der Auswahl zeigen (falls ein Gerät nicht auftaucht)
   </label>
@@ -67,6 +74,7 @@
     <div><span class="label">Puls</span> <strong id="m-hr">–</strong></div>
     <div><span class="label">Kadenz</span> <strong id="m-cad">–</strong></div>
     <div><span class="label">Geschwindigkeit laut Trainer</span> <strong id="m-speed">–</strong></div>
+    <div id="m-power-cmp-box" hidden><span class="label">Watt-Vergleich (3 s)</span> <strong id="m-power-cmp">–</strong></div>
   </section>
 
   <section class="panel">
@@ -224,10 +232,10 @@
       <span id="r-time" class="ride-sub">0:00 von 0:00</span>
     </div>
     <div class="ride-devices">
-      <span class="dev-dot" id="dd-trainer">Trainer</span>
-      <span class="dev-dot" id="dd-hr">Puls</span>
-      <span class="dev-dot" id="dd-cad">Kadenz</span>
-      <span class="dev-dot" id="dd-pm" hidden>Powermeter</span>
+      <button type="button" class="dev-dot" id="dd-trainer" data-ride-dev="trainer" data-name="Trainer">Trainer<span class="dd-act">neu verbinden</span></button>
+      <button type="button" class="dev-dot" id="dd-hr" data-ride-dev="hr" data-name="Brustgurt">Puls<span class="dd-act">neu verbinden</span></button>
+      <button type="button" class="dev-dot" id="dd-cad" data-ride-dev="cad" data-name="Kadenzsensor">Kadenz<span class="dd-act">neu verbinden</span></button>
+      <button type="button" class="dev-dot" id="dd-pm" data-ride-dev="pm" data-name="Powermeter" hidden>Powermeter<span class="dd-act">neu verbinden</span></button>
     </div>
   </div>
 
@@ -248,6 +256,7 @@
       <span class="tile-label">Watt · 3 s</span>
       <span class="tile-value" id="r-power">–</span>
       <span class="tile-sub" id="r-target">Ziel –</span>
+      <span class="tile-sub power-cmp" id="r-power-cmp" hidden>–</span>
     </div>
     <div class="tile">
       <span class="tile-label">Puls</span>
@@ -299,7 +308,7 @@
     <button id="r-sound" class="sound-btn">Ton</button>
     <button id="r-end">Workout beenden</button>
   </div>
-  <p class="ride-keys">Tastatur: Leertaste = Start/Pause/Weiter, Pfeil hoch/runter = ±10 W, Bild runter = −10 %, W = Welt an/aus, Esc = beenden</p>
+  <p class="ride-keys">Tastatur: Leertaste = Start/Pause/Weiter, Pfeil hoch/runter = ±10 W, Bild runter = −10 %, W = Welt an/aus, V = getrennte Sensoren neu verbinden, Esc = beenden</p>
 </div>
 
 <script type="module" src="js/app.js"></script>

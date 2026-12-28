@@ -95,11 +95,42 @@ const latest = {
 
 // Watt-Anzeige über 3 s geglättet, die Aufzeichnung bekommt weiter die echten Werte.
 const powerAvg = new RollingAverage(3000);
+// Für den Vergleich Trainer gegen Powermeter: beide Quellen getrennt über 3 s gemittelt.
+const trainerPowerAvg = new RollingAverage(3000);
+const pmPowerAvg = new RollingAverage(3000);
 
 function setMetric(key, value) {
   const at = Date.now();
   latest[key] = { value, at };
   if (key === 'power') powerAvg.add(value, at);
+  else if (key === 'trainerPower') trainerPowerAvg.add(value, at);
+  else if (key === 'pmPower') pmPowerAvg.add(value, at);
+}
+
+// Name des Powermeters für die Anzeige: „Quarq“, wenn der Gerätename so heißt.
+function pmName() {
+  const n = devices.pm.device && devices.pm.device.name;
+  return n && /quarq/i.test(n) ? 'Quarq' : 'Powermeter';
+}
+
+// Watt beider Quellen (3-s-Mittel) und die Abweichung des Powermeters vom Trainer in Prozent.
+function powerCompare(now) {
+  const fresh = (key, avgObj) => (now - latest[key].at > STALE_MS ? null : avgObj.average(now));
+  const t = fresh('trainerPower', trainerPowerAvg);
+  const p = fresh('pmPower', pmPowerAvg);
+  const diff = t !== null && p !== null && t >= 30 ? ((p - t) / t) * 100 : null;
+  return { trainer: t, pm: p, diffPct: diff };
+}
+
+function powerCompareText(now) {
+  const c = powerCompare(now);
+  const w = (v) => (v === null ? '–' : String(Math.round(v)));
+  let text = `Trainer ${w(c.trainer)} · ${pmName()} ${w(c.pm)} W`;
+  if (c.diffPct !== null) {
+    const d = Math.round(c.diffPct);
+    text += ` (${d > 0 ? '+' : d < 0 ? '−' : '±'}${Math.abs(d)} %)`;
+  }
+  return text;
 }
 
 const cadenceCalc = new CadenceCalculator();
@@ -153,8 +184,14 @@ setInterval(() => {
   show('hr', '#m-hr');
   show('cad', '#m-cad');
   show('speed', '#m-speed', (v) => `${v.toFixed(1)} km/h`);
+  // Vergleich nur zeigen, wenn ein Powermeter gewählt ist.
+  const cmpOn = Boolean(devices.pm.device);
+  $('#m-power-cmp-box').hidden = !cmpOn;
+  if (cmpOn) $('#m-power-cmp').textContent = powerCompareText(now);
   if (ride) {
     show('powerShown', '#r-power');
+    $('#r-power-cmp').hidden = !cmpOn;
+    if (cmpOn) $('#r-power-cmp').textContent = powerCompareText(now);
     show('hr', '#r-hr');
     show('cad', '#r-cad');
     // Kadenz-Kachel markieren, wenn die Trittfrequenz deutlich außerhalb des Ziels liegt.
@@ -170,12 +207,13 @@ const STATUS_TEXT = {
   verbinde: 'verbinde …',
   verbunden: 'verbunden',
   wiederverbinden: 'Verbindung verloren, verbinde neu',
-  verloren: 'Verbindung verloren. Bitte auf „verbinden“ klicken.',
+  suche: 'wartet auf das Gerät (Auto-Verbinden)',
+  verloren: 'Verbindung verloren. Bitte auf „Neu verbinden“ klicken.',
   getrennt: 'nicht verbunden',
   fehler: 'Fehler',
 };
 
-function statusHandler(boxId, connectLabel) {
+function statusHandler(role, boxId, connectLabel) {
   const box = $(boxId);
   const statusEl = box.querySelector('.status');
   const connectBtn = box.querySelector('[data-connect]');
@@ -185,9 +223,13 @@ function statusHandler(boxId, connectLabel) {
     connectBtn.dataset.state = state;
     statusEl.textContent = STATUS_TEXT[state] + (detail ? ` (${detail})` : '');
     const isUp = state === 'verbunden';
-    disconnectBtn.hidden = !(isUp || state === 'wiederverbinden');
-    connectBtn.textContent = state === 'verloren' ? 'Neu verbinden' : connectLabel;
-    connectBtn.disabled = isUp || state === 'verbinde' || state === 'wiederverbinden';
+    const waiting = state === 'wiederverbinden' || state === 'suche';
+    disconnectBtn.hidden = !(isUp || waiting);
+    disconnectBtn.textContent = waiting ? 'Abbrechen' : 'Trennen';
+    connectBtn.textContent = state === 'verloren' ? 'Neu verbinden' : waiting ? 'Jetzt verbinden' : connectLabel;
+    connectBtn.disabled = isUp || state === 'verbinde';
+    if (isUp) rememberDevice(role, devices[role].device);
+    if (ride) renderRide();
   };
 }
 
@@ -969,13 +1011,21 @@ function renderRide() {
   const now = Date.now();
   const screen = $('#ride-screen');
 
+  const lostNames = [];
   for (const [key, id] of [['trainer', '#dd-trainer'], ['hr', '#dd-hr'], ['cad', '#dd-cad'], ['pm', '#dd-pm']]) {
     const dev = devices[key];
     // Kadenz gilt als da, wenn sie vom Kadenzsensor oder vom Powermeter kommt.
     const on = key === 'cad' ? cadenceSource() !== null && latest.cad.value !== null : dev.connected;
-    $(id).classList.toggle('on', on);
-    $(id).classList.toggle('warn', !on && dev.retrying);
+    // Ein Gerät, das schon mal verbunden war und jetzt fehlt: Punkt antippen verbindet neu.
+    const lost = Boolean(dev.device) && !dev.connected;
+    const el = $(id);
+    el.classList.toggle('on', on);
+    el.classList.toggle('warn', !on && dev.retrying);
+    el.classList.toggle('lost', lost);
+    el.title = lost ? 'Antippen: neu verbinden' : (on ? 'verbunden' : 'Antippen: verbinden');
+    if (lost && dev.wasConnected) lostNames.push(el.dataset.name);
   }
+  ride.lostNames = lostNames;
   // Den Powermeter-Punkt nur zeigen, wenn einer gewählt wurde.
   $('#dd-pm').hidden = !devices.pm.device;
 
@@ -1058,6 +1108,9 @@ function renderRide() {
   else if (ride.saveWarn && state === 'läuft') setAlert('Zwischenspeichern klappt gerade nicht. Die Fahrt wird eventuell nicht gespeichert.');
   else if (state === 'läuft' && target !== null && !control.ready) setAlert('Trainer nicht verbunden: Das Watt-Ziel wird gerade nicht an den Trainer geschickt.');
   else if (state === 'läuft' && target !== null && control.ready && !ergSupported) setAlert('Dieser Trainer meldet keinen ERG-Modus.');
+  else if (ride.lostNames.length) {
+    setAlert(`${ride.lostNames.join(', ')} getrennt: Die App versucht es weiter. Sofort neu verbinden: oben auf den Punkt tippen oder Taste V.`);
+  }
   else if (ridePaused() && autoResumeOn) {
     setAlert(autoResumeWaitS
       ? `Weiter in ${autoResumeWaitS} s …`
@@ -1087,7 +1140,13 @@ function currentValues(now) {
     // Festgelegt beim Start, damit die Distanz nicht aus zwei Quellen gemischt wird.
     spd: ride && ride.virtualSpeed && world.active ? Math.round(world.speedKmh * 10) / 10 : v('speed'),
     tgt: currentTargetW(now),
+    // Mit Powermeter beide Watt mitschreiben, damit sie sich nach der Fahrt vergleichen lassen.
+    ...(devices.pm.device ? { pt: roundOrNull(v('trainerPower')), pq: roundOrNull(v('pmPower')) } : {}),
   };
+}
+
+function roundOrNull(x) {
+  return x === null ? null : Math.round(x);
 }
 
 function recordTick() {
@@ -1206,6 +1265,10 @@ async function renderHistory() {
     if (s && s.avgHr !== null) parts.push(`Ø ${s.avgHr} bpm`);
     if (s && s.avgCad !== null) parts.push(`Ø ${s.avgCad} U/min`);
     if (s && s.tss !== null) parts.push(`TSS ${s.tss}`);
+    if (s && s.powerCompare) {
+      const c = s.powerCompare;
+      parts.push(`Trainer Ø ${c.trainer} W / Powermeter Ø ${c.pm} W (${c.diffPct > 0 ? '+' : ''}${c.diffPct} %)`);
+    }
     stats.textContent = parts.join(' · ');
     info.append(title, when, stats);
     const sv = r.strava;
@@ -1612,6 +1675,40 @@ $('#r-skip').addEventListener('click', () => {
 });
 $('#r-end').addEventListener('click', endRide);
 
+// ---------- Während der Fahrt neu verbinden ----------
+
+// Klick (oder Taste) ist eine Nutzeraktion: Bei einem neuen Gerät darf Chrome das Auswahlfenster zeigen.
+async function connectFromRide(key) {
+  let dev = devices[key];
+  // Ohne eigenen Kadenzsensor kommt die Kadenz vom Powermeter: dann den neu verbinden.
+  if (key === 'cad' && !dev.device) {
+    if (cadenceSource() !== null) return; // Kadenz kommt schon vom Powermeter
+    if (devices.pm.device) dev = devices.pm;
+  }
+  if (dev.connected) return;
+  try {
+    if (dev.device) await dev.reconnectNow();
+    else await dev.choose({ showAll: $('#show-all').checked });
+  } catch (err) {
+    if (err.name === 'NotFoundError') {
+      log(dev.spec.label, 'Auswahl abgebrochen oder kein Gerät gefunden');
+      if (!dev.device) dev.onStatus('getrennt');
+    } else {
+      log(dev.spec.label, `Neu verbinden: ${err.message}`);
+    }
+  }
+}
+
+function reconnectLost() {
+  for (const dev of Object.values(devices)) {
+    if (dev.device && !dev.connected) dev.reconnectNow().catch(() => { /* versucht weiter im Hintergrund */ });
+  }
+}
+
+document.querySelectorAll('[data-ride-dev]').forEach((btn) => {
+  btn.addEventListener('click', () => connectFromRide(btn.dataset.rideDev));
+});
+
 document.addEventListener('keydown', (e) => {
   if (!ride || e.target.tagName === 'INPUT') return;
   const actions = {
@@ -1622,6 +1719,8 @@ document.addEventListener('keydown', (e) => {
     Escape: endRide,
     w: toggleWorld,
     W: toggleWorld,
+    v: reconnectLost,
+    V: reconnectLost,
   };
   const action = actions[e.key];
   if (!action) return;
@@ -1676,7 +1775,7 @@ loadWorkouts();
 
 // Beim Trainer hängt zusätzlich die ERG-Steuerung am Verbindungsstatus.
 function trainerStatus() {
-  const base = statusHandler('#dev-trainer', 'Trainer verbinden');
+  const base = statusHandler('trainer', '#dev-trainer', 'Trainer verbinden');
   return (state, detail) => {
     base(state, detail);
     if (state !== 'verbunden') control.detach();
@@ -1783,7 +1882,7 @@ const devices = {
         if (d.contact !== false && d.bpm > 0) setMetric('hr', d.bpm);
       });
     },
-  }, { log, onStatus: statusHandler('#dev-hr', 'Brustgurt verbinden') }),
+  }, { log, onStatus: statusHandler('hr', '#dev-hr', 'Brustgurt verbinden') }),
 
   cad: new BleDevice({
     label: 'Kadenz',
@@ -1806,7 +1905,7 @@ const devices = {
         }
       });
     },
-  }, { log, onStatus: statusHandler('#dev-cad', 'Kadenzsensor verbinden') }),
+  }, { log, onStatus: statusHandler('cad', '#dev-cad', 'Kadenzsensor verbinden') }),
 
   pm: new BleDevice({
     label: 'Powermeter',
@@ -1841,8 +1940,87 @@ const devices = {
         recordTick();
       });
     },
-  }, { log, onStatus: statusHandler('#dev-pm', 'Powermeter verbinden') }),
+  }, { log, onStatus: statusHandler('pm', '#dev-pm', 'Powermeter verbinden') }),
 };
+
+// ---------- Auto-Verbinden ----------
+
+// Merkt sich pro Geräteart das zuletzt verbundene Gerät. Beim Öffnen der App holt Chrome die schon erlaubten
+// Geräte mit getDevices() und die App verbindet sie selbst, ohne Auswahlfenster.
+const KNOWN_KEY = 'trainerApp.knownDevices';
+const AUTO_CONNECT_KEY = 'trainerApp.autoConnect';
+
+function loadKnown() {
+  try { return JSON.parse(localStorage.getItem(KNOWN_KEY)) || {}; } catch { return {}; }
+}
+
+function rememberDevice(role, device) {
+  if (!device) return;
+  const known = loadKnown();
+  if (known[role] && known[role].id === device.id && known[role].name === (device.name || '')) return;
+  known[role] = { id: device.id, name: device.name || '' };
+  try { localStorage.setItem(KNOWN_KEY, JSON.stringify(known)); } catch { /* egal */ }
+}
+
+let autoConnectOn = true;
+try { autoConnectOn = localStorage.getItem(AUTO_CONNECT_KEY) !== 'aus'; } catch { /* Voreinstellung */ }
+const autoBox = $('#auto-connect');
+autoBox.checked = autoConnectOn;
+autoBox.addEventListener('change', () => {
+  autoConnectOn = autoBox.checked;
+  try { localStorage.setItem(AUTO_CONNECT_KEY, autoConnectOn ? 'an' : 'aus'); } catch { /* egal */ }
+  if (autoConnectOn) autoConnectKnown();
+});
+
+function autoHint(text) {
+  const el = $('#auto-hint');
+  el.hidden = !text;
+  el.textContent = text || '';
+}
+
+const FLAG_HINT = 'Auto-Verbinden braucht in Chrome einmalig zwei Schalter: chrome://flags öffnen, '
+  + '„Use the new permissions backend for Web Bluetooth“ und „Experimental Web Platform features“ auf Enabled stellen, '
+  + 'Chrome neu starten und jedes Gerät noch einmal von Hand verbinden.';
+
+async function autoConnectKnown() {
+  if (!autoConnectOn || !('bluetooth' in navigator)) return;
+  const known = loadKnown();
+  const roles = Object.keys(known).filter((r) => devices[r]);
+  if (!roles.length) return;
+  if (typeof navigator.bluetooth.getDevices !== 'function') {
+    log('Auto-Verbinden', 'getDevices() fehlt in diesem Browser');
+    autoHint(FLAG_HINT);
+    return;
+  }
+  let list;
+  try {
+    list = await navigator.bluetooth.getDevices();
+  } catch (err) {
+    log('Auto-Verbinden', `getDevices() fehlgeschlagen: ${err.message}`);
+    autoHint(FLAG_HINT);
+    return;
+  }
+  log('Auto-Verbinden', `Chrome kennt ${list.length} erlaubte Geräte`);
+  const used = new Set(Object.values(devices).map((d) => d.device).filter(Boolean));
+  const missing = [];
+  for (const role of roles) {
+    const dev = devices[role];
+    if (dev.device) continue; // schon gewählt oder verbunden
+    const k = known[role];
+    const match = list.find((d) => d.id === k.id && !used.has(d))
+      || (k.name ? list.find((d) => d.name === k.name && !used.has(d)) : null);
+    if (!match) {
+      missing.push(dev.spec.label);
+      continue;
+    }
+    used.add(match);
+    dev.adopt(match);
+    dev.autoConnect();
+  }
+  if (missing.length && !list.length) autoHint(FLAG_HINT);
+  else if (missing.length) autoHint(`Nicht automatisch gefunden: ${missing.join(', ')}. Bitte einmal von Hand verbinden.`);
+  else autoHint('');
+}
 
 async function logBattery(server, label) {
   try {
@@ -1858,8 +2036,12 @@ document.querySelectorAll('[data-connect]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     const dev = devices[btn.dataset.connect];
     try {
-      // Nach einem Abbruch das bekannte Gerät direkt neu verbinden, sonst Auswahlfenster zeigen.
-      if (dev.device && btn.dataset.state === 'verloren') await dev.connect();
+      // Nach einem Abbruch oder beim Warten das bekannte Gerät direkt neu verbinden, sonst Auswahlfenster zeigen.
+      if (dev.device && ['verloren', 'wiederverbinden', 'suche'].includes(btn.dataset.state)) {
+        // Klappt es nicht sofort, versucht die App es im Hintergrund weiter (Status zeigt das).
+        await dev.reconnectNow();
+        return;
+      }
       else await dev.choose({ showAll: $('#show-all').checked });
     } catch (err) {
       if (dev.manualDisconnect) {
@@ -1935,3 +2117,4 @@ $('#sim-toggle').addEventListener('click', () => {
 })();
 
 renderErg();
+autoConnectKnown();
