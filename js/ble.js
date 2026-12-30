@@ -1,7 +1,15 @@
 // Verbindung zu einem Bluetooth-Gerät mit automatischem Wiederverbinden.
 // Jede Geräteart (Trainer, Brustgurt, Kadenzsensor) bekommt eine eigene Instanz.
 
-const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
+// Erst schnell hintereinander, dann alle 10 s weiter versuchen (insgesamt gut 10 Minuten).
+// So kommt ein Brustgurt, der kurz weg war, während der Fahrt von selbst zurück.
+export const FAST_RETRY_MS = [1000, 2000, 4000, 8000];
+export const SLOW_RETRY_MS = 10000;
+export const MAX_RETRIES = FAST_RETRY_MS.length + 60;
+
+export function retryDelay(index) {
+  return index < FAST_RETRY_MS.length ? FAST_RETRY_MS[index] : SLOW_RETRY_MS;
+}
 
 export class BleDevice {
   // spec: { label, service, optionalServices, setup(server, bleDevice) }
@@ -16,9 +24,13 @@ export class BleDevice {
     this.connecting = null; // laufender Verbindungsaufbau (Promise), damit nie zwei parallel laufen
     this.retrying = false; // eine Wiederverbindungs-Kette ist aktiv
     this.manualDisconnect = false;
+    this.wasConnected = false; // war in dieser Sitzung schon verbunden (für die Warnung in der Fahranzeige)
     this.ignoreNextDisconnect = false;
     this.retryTimer = null;
+    this.retryState = 'wiederverbinden'; // Status der laufenden Kette: 'wiederverbinden' oder 'suche'
+    this.watchAbort = null; // wartet auf Funksignale des Geräts (Auto-Verbinden)
     this._onDisconnected = () => this._handleDisconnect();
+    this._onAdvertisement = () => this._handleAdvertisement();
   }
 
   get connected() {
@@ -33,23 +45,65 @@ export class BleDevice {
       : { filters: [{ services: [this.spec.service] }], optionalServices };
 
     const device = await navigator.bluetooth.requestDevice(options);
-    if (this.device !== device) {
-      if (this.device) {
-        this.device.removeEventListener('gattserverdisconnected', this._onDisconnected);
-        // Listener ist schon entfernt, daher keine Markierung für das Trennen-Ereignis setzen.
-        if (this.device.gatt.connected) this.device.gatt.disconnect();
-      }
-      this.device = device;
-      this.device.addEventListener('gattserverdisconnected', this._onDisconnected);
-    }
+    this._stopRetrying();
+    this.adopt(device);
     this.log(this.spec.label, `Gerät gewählt: ${device.name || '(ohne Namen)'} (${device.id})`);
     await this.connect();
+  }
+
+  // Ein Gerät übernehmen, ohne das Auswahlfenster zu zeigen (z. B. ein schon bekanntes aus getDevices()).
+  adopt(device) {
+    if (this.device === device) return;
+    // Ein laufender Versuch mit dem alten Gerät zählt nicht mehr (_connect bricht ihn selbst ab).
+    this.connecting = null;
+    if (this.device) {
+      this._stopWatching();
+      this.device.removeEventListener('gattserverdisconnected', this._onDisconnected);
+      // Listener ist schon entfernt, daher keine Markierung für das Trennen-Ereignis setzen.
+      if (this.device.gatt.connected) this.device.gatt.disconnect();
+    }
+    this.device = device;
+    this.device.addEventListener('gattserverdisconnected', this._onDisconnected);
+  }
+
+  // Auto-Verbinden beim Öffnen der App: im Hintergrund immer wieder versuchen, bis das Gerät da ist.
+  // Kann Chrome auf Funksignale warten, wird sofort verbunden, sobald das Gerät aufwacht.
+  autoConnect() {
+    if (!this.device || this.connected) return;
+    this.manualDisconnect = false;
+    this.log(this.spec.label, `Auto-Verbinden mit ${this.device.name || 'bekanntem Gerät'}`);
+    this._startWatching();
+    this.retrying = true;
+    this._scheduleRetry(0, 'suche');
+  }
+
+  // Sofort verbinden (Klick in der Fahranzeige oder auf „Jetzt verbinden“), ohne auf den nächsten Versuch zu warten.
+  // Klappt es nicht, wird im Hintergrund weiter versucht. Gibt true zurück, wenn die Verbindung steht.
+  async reconnectNow() {
+    if (!this.device) throw new Error('Kein Gerät gewählt');
+    if (this.connected) return true;
+    const state = this.retrying ? this.retryState : (this.wasConnected ? 'wiederverbinden' : 'suche');
+    this._stopRetrying();
+    this.manualDisconnect = false;
+    try {
+      await this.connect();
+      this._stopWatching();
+      return true;
+    } catch (err) {
+      this.log(this.spec.label, `Neu verbinden fehlgeschlagen: ${err.message}`);
+      if (this.manualDisconnect) return false;
+      this.retrying = true;
+      this._startWatching();
+      this._scheduleRetry(FAST_RETRY_MS.length - 1, state);
+      return false;
+    }
   }
 
   connect() {
     if (!this.device) return Promise.reject(new Error('Kein Gerät gewählt'));
     if (!this.connecting) {
-      this.connecting = this._connect().finally(() => { this.connecting = null; });
+      const p = this._connect().finally(() => { if (this.connecting === p) this.connecting = null; });
+      this.connecting = p;
     }
     return this.connecting;
   }
@@ -57,17 +111,26 @@ export class BleDevice {
   async _connect() {
     clearTimeout(this.retryTimer);
     this.manualDisconnect = false;
+    const device = this.device;
+    // Wurde inzwischen ein anderes Gerät gewählt, das alte wieder trennen und abbrechen.
+    const superseded = () => {
+      if (this.device === device) return false;
+      if (device.gatt.connected) device.gatt.disconnect(); // sein Listener ist schon entfernt
+      return true;
+    };
     this.onStatus('verbinde');
     try {
-      const server = await this.device.gatt.connect();
+      const server = await device.gatt.connect();
+      if (superseded()) throw new Error('Anderes Gerät gewählt');
       this.log(this.spec.label, 'Verbunden');
       this._clearSubscriptions();
       await this.spec.setup(server, this);
+      if (superseded()) throw new Error('Anderes Gerät gewählt');
     } catch (err) {
       // Halb aufgebaute Verbindung schließen, damit ein neuer Versuch sauber beginnt.
-      if (this.device.gatt.connected) {
+      if (this.device === device && device.gatt.connected) {
         this.ignoreNextDisconnect = true;
-        this.device.gatt.disconnect();
+        device.gatt.disconnect();
       }
       throw err;
     }
@@ -76,6 +139,7 @@ export class BleDevice {
       this.disconnect();
       return;
     }
+    this.wasConnected = true;
     this.onStatus('verbunden', this.device.name);
   }
 
@@ -97,8 +161,9 @@ export class BleDevice {
 
   disconnect() {
     this.manualDisconnect = true;
-    this.retrying = false;
-    clearTimeout(this.retryTimer);
+    this.wasConnected = false;
+    this._stopRetrying();
+    this._stopWatching();
     if (this.connected) this.device.gatt.disconnect();
     this.onStatus('getrennt');
   }
@@ -112,27 +177,73 @@ export class BleDevice {
     // Während eines Verbindungsaufbaus oder einer laufenden Kette kümmert sich der Aufrufer um den nächsten Versuch.
     if (this.manualDisconnect || this.retrying || this.connecting) return;
     this.retrying = true;
+    this._startWatching();
     this._scheduleRetry(0);
   }
 
-  _scheduleRetry(index) {
+  _stopRetrying() {
+    this.retrying = false;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  // state: 'wiederverbinden' nach einem Abbruch, 'suche' beim Auto-Verbinden.
+  _scheduleRetry(index, state = 'wiederverbinden') {
     if (!this.retrying || this.manualDisconnect) return;
-    if (index >= RETRY_DELAYS_MS.length) {
+    this.retryState = state;
+    if (index >= MAX_RETRIES) {
       this.retrying = false;
+      this._stopWatching();
       this.onStatus('verloren');
       return;
     }
-    this.onStatus('wiederverbinden', `Versuch ${index + 1} von ${RETRY_DELAYS_MS.length}`);
+    this.onStatus(state, `Versuch ${index + 1}`);
+    clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(async () => {
       if (!this.retrying || this.manualDisconnect) return;
       try {
         await this.connect();
         this.retrying = false;
+        this._stopWatching();
       } catch (err) {
-        this.log(this.spec.label, `Wiederverbinden fehlgeschlagen: ${err.message}`);
-        this._scheduleRetry(index + 1);
+        this.log(this.spec.label, `Verbinden fehlgeschlagen: ${err.message}`);
+        this._scheduleRetry(index + 1, state);
       }
-    }, RETRY_DELAYS_MS[index]);
+    }, retryDelay(index));
+  }
+
+  _startWatching() {
+    if (this.watchAbort || typeof this.device.watchAdvertisements !== 'function') return;
+    const abort = typeof AbortController === 'function' ? new AbortController() : null;
+    this.watchAbort = abort || true;
+    this.device.addEventListener('advertisementreceived', this._onAdvertisement);
+    this.device.watchAdvertisements(abort ? { signal: abort.signal } : undefined).catch((err) => {
+      this.log(this.spec.label, `Warten auf Funksignal nicht möglich: ${err.message}`);
+      this._stopWatching();
+    });
+  }
+
+  _stopWatching() {
+    if (!this.watchAbort) return;
+    if (this.watchAbort !== true) this.watchAbort.abort();
+    this.watchAbort = null;
+    if (this.device) this.device.removeEventListener('advertisementreceived', this._onAdvertisement);
+  }
+
+  // Das Gerät funkt wieder: gleich verbinden statt auf den nächsten Versuch zu warten.
+  _handleAdvertisement() {
+    if (this.connected || this.connecting || this.manualDisconnect) return;
+    this.log(this.spec.label, 'Gerät in Reichweite');
+    this._stopWatching();
+    clearTimeout(this.retryTimer);
+    const state = this.retrying ? this.retryState : (this.wasConnected ? 'wiederverbinden' : 'suche');
+    this.connect().then(() => { this.retrying = false; }).catch((err) => {
+      this.log(this.spec.label, `Verbinden fehlgeschlagen: ${err.message}`);
+      if (this.manualDisconnect || this.connected) return;
+      this.retrying = true;
+      this._startWatching();
+      this._scheduleRetry(FAST_RETRY_MS.length - 1, state);
+    });
   }
 }
 

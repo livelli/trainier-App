@@ -1,6 +1,6 @@
 // Zeichnet eine Fahrt auf: ein Messpunkt pro Sekunde, nur solange die Fahrt läuft (nicht in der Pause).
 // Ein Messpunkt: { t: Unix-Sekunde, p: Watt, hr: Puls, cad: Kadenz, spd: km/h, tgt: Ziel in Watt }.
-// Fehlende Werte sind null.
+// Fehlende Werte sind null. Mit Powermeter zusätzlich pt: Watt laut Trainer, pq: Watt laut Powermeter.
 
 // Nach einer längeren Lücke (Laptop eingeschlafen, Tab gedrosselt) höchstens so viele Sekunden auffüllen.
 const MAX_FILL_S = 10;
@@ -99,5 +99,20 @@ export function summarize(samples, ftp) {
     avgHr: round(avg(hr)),
     maxHr: hr.length ? Math.max(...hr) : null,
     avgCad: round(avg(cad)),
+    powerCompare: comparePower(samples),
+  };
+}
+
+// Trainer gegen Powermeter: nur Sekunden, in denen beide Werte haben und getreten wird (Trainer ≥ 30 W).
+export function comparePower(samples) {
+  const both = samples.filter((s) => typeof s.pt === 'number' && typeof s.pq === 'number' && s.pt >= 30);
+  if (both.length < 30) return null;
+  const t = avg(both.map((s) => s.pt));
+  const p = avg(both.map((s) => s.pq));
+  return {
+    trainer: Math.round(t),
+    pm: Math.round(p),
+    diffPct: Math.round(((p - t) / t) * 1000) / 10,
+    seconds: both.length,
   };
 }

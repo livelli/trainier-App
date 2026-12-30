@@ -63,3 +63,16 @@ test('ohne Wattmesser keine Wattwerte, Kadenz 0 zählt nicht', () => {
   assert.equal(s.elapsedS, 3);
   assert.equal(s.timerS, 2);
 });
+
+test('Watt-Vergleich Trainer gegen Powermeter', async () => {
+  const { comparePower } = await import('../js/recorder.js');
+  const samples = [];
+  for (let i = 0; i < 60; i++) samples.push(v(200, { pt: 200, pq: 184 }));
+  for (let i = 0; i < 20; i++) samples.push(v(0, { pt: 0, pq: 0 })); // Rollen lassen zählt nicht
+  samples.push(v(150, { pt: 150, pq: null })); // Powermeter kurz weg
+  const c = comparePower(samples);
+  assert.deepEqual(c, { trainer: 200, pm: 184, diffPct: -8, seconds: 60 });
+  assert.equal(summarize(samples, 200).powerCompare.diffPct, -8);
+  // Ohne Powermeter kein Vergleich.
+  assert.equal(summarize([v(100), v(100)], 200).powerCompare, null);
+});

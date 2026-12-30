@@ -201,7 +201,19 @@ details summary { cursor: pointer; font-weight: 600; }
 .ride-name { font-size: 26px; font-weight: 600; }
 .ride-sub { font-size: 17px; color: var(--muted); }
 .ride-devices { display: flex; gap: 20px; font-size: 16px; color: var(--muted); }
-.dev-dot { display: flex; align-items: center; gap: 8px; }
+.dev-dot {
+  display: flex; align-items: center; gap: 8px;
+  background: none; color: inherit; font: inherit; font-weight: 400; padding: 6px 10px; border-radius: 999px;
+}
+.dev-dot:hover { background: rgba(255, 255, 255, 0.06); }
+.dev-dot[hidden] { display: none; }
+.dev-dot .dd-act { display: none; }
+/* Verbindung weg: als deutlicher Knopf zeigen, Antippen verbindet neu. */
+.dev-dot.lost { background: var(--warn); color: #1a1406; font-weight: 600; }
+.dev-dot.lost .dd-act { display: inline; font-size: 14px; }
+.dev-dot.lost::before { background: #1a1406; }
+.auto-hint { color: var(--warn); margin: 4px 0 12px; }
+.ride .tile-sub.power-cmp { font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dev-dot::before {
   content: "";
   width: 10px;
